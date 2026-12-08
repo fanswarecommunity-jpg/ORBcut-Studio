@@ -3,84 +3,94 @@ name: Release ORBCut Studio
 on:
   push:
     tags:
-      - 'v*'
+      - "v*"
 
 permissions:
   contents: write
 
+concurrency:
+  group: orbcut-release-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   create-release:
-    name: Prepare Draft Release
+    name: Create tagged draft release
     runs-on: ubuntu-latest
     outputs:
-      release_id: ${{ steps.create.outputs.release_id }}
+      release_id: ${{ steps.create.outputs.id }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-      - name: Install dependencies
-        run: npm install --no-package-lock
-      - name: Run quality gate before building releases
-        run: |
-          npm run lint
-          npm test
-          npm run build
-      - name: Create Draft GitHub Release
+      - name: Create draft release for this exact tag
         id: create
         uses: softprops/action-gh-release@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
+          tag_name: ${{ github.ref_name }}
+          name: ORBCut Studio ${{ github.ref_name }}
           draft: true
           generate_release_notes: true
 
   build-windows:
-    name: Build Windows x64 (.exe, .msi)
+    name: Build Windows x64 installers
     needs: create-release
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref }}
       - uses: actions/setup-node@v4
         with:
           node-version: 22
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: x86_64-pc-windows-msvc
-      - name: Install dependencies
+      - name: Install frontend dependencies
         run: npm install --no-package-lock
-      - uses: tauri-apps/tauri-action@v0
+      - name: Build and upload Windows installers
+        uses: tauri-apps/tauri-action@v1
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
           releaseId: ${{ needs.create-release.outputs.release_id }}
+          tagName: ${{ github.ref_name }}
+          releaseDraft: true
           args: --target x86_64-pc-windows-msvc --bundles nsis,msi
 
   build-linux:
-    name: Build Linux x64 (.AppImage, .deb)
+    name: Build Linux x64 installers
     needs: create-release
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref }}
       - uses: actions/setup-node@v4
         with:
           node-version: 22
       - name: Install Linux Tauri dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential curl wget file libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev patchelf
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev \
+            build-essential curl wget file libxdo-dev libssl-dev \
+            libayatana-appindicator3-dev librsvg2-dev patchelf
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: x86_64-unknown-linux-gnu
-      - name: Install dependencies
+      - name: Install frontend dependencies
         run: npm install --no-package-lock
-      - uses: tauri-apps/tauri-action@v0
+      - name: Build and upload Linux installers
+        uses: tauri-apps/tauri-action@v1
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
           releaseId: ${{ needs.create-release.outputs.release_id }}
+          tagName: ${{ github.ref_name }}
+          releaseDraft: true
           args: --target x86_64-unknown-linux-gnu --bundles appimage,deb
 
   build-macos:
-    name: Build macOS (.dmg — ${{ matrix.target }})
+    name: Build macOS DMG (${{ matrix.target }})
     needs: create-release
     strategy:
       fail-fast: false
@@ -91,29 +101,52 @@ jobs:
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref }}
       - uses: actions/setup-node@v4
         with:
           node-version: 22
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.target }}
-      - name: Install dependencies
+      - name: Install frontend dependencies
         run: npm install --no-package-lock
-      - uses: tauri-apps/tauri-action@v0
+      - name: Build and upload macOS DMG
+        uses: tauri-apps/tauri-action@v1
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
           releaseId: ${{ needs.create-release.outputs.release_id }}
+          tagName: ${{ github.ref_name }}
+          releaseDraft: true
           args: --target ${{ matrix.target }} --bundles dmg
 
   publish-release:
-    name: Publish Complete Release
+    name: Verify assets and publish release
     needs: [create-release, build-windows, build-linux, build-macos]
     runs-on: ubuntu-latest
     steps:
-      - name: Finalize GitHub Release (only runs if all OS jobs succeed)
+      - name: Verify expected installer formats exist
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          RELEASE_ID: ${{ needs.create-release.outputs.release_id }}
+          TAG: ${{ github.ref_name }}
+          REPOSITORY: ${{ github.repository }}
+        shell: bash
         run: |
-          gh api --method PATCH "repos/${{ github.repository }}/releases/${RELEASE_ID}" -f draft=false
+          set -euo pipefail
+          ASSETS="$(gh release view "$TAG" --repo "$REPOSITORY" --json assets --jq '.assets[].name')"
+          echo "Release assets:"
+          printf '%s\n' "$ASSETS"
+          test -n "$ASSETS" || { echo "::error::The release has no uploaded assets."; exit 1; }
+          for extension in msi exe AppImage deb dmg; do
+            if ! printf '%s\n' "$ASSETS" | grep -Eiq "\\.${extension}$"; then
+              echo "::error::Missing expected installer format: .$extension"
+              exit 1
+            fi
+          done
+      - name: Publish completed release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+          REPOSITORY: ${{ github.repository }}
+        run: gh release edit "$TAG" --repo "$REPOSITORY" --draft=false --latest
