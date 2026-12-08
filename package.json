@@ -8,9 +8,10 @@
     "build": "vite build",
     "start": "tsx server.ts",
     "preview": "vite preview",
-    "clean": "rm -rf dist server.js",
+    "clean": "node -e \"const fs=require('node:fs'); for (const p of ['dist','server.js']) fs.rmSync(p,{recursive:true,force:true})\"",
     "lint": "tsc --noEmit",
-    "test": "tsx --test src/engine/timelineEngine.test.ts src/engine/ffmpegCommandBuilder.test.ts src/ai/commandSchema.test.ts"
+    "test": "tsx --test src/engine/timelineEngine.test.ts src/engine/ffmpegCommandBuilder.test.ts src/ai/commandSchema.test.ts",
+    "tauri": "tauri"
   },
   "dependencies": {
     "@google/genai": "^3.8.0",
@@ -27,6 +28,7 @@
     "vite": "^8.3.0"
   },
   "devDependencies": {
+    "@tauri-apps/cli": "^2.0.0",
     "@types/node": "^22.14.0",
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
