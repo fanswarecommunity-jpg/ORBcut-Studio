@@ -48,6 +48,19 @@ async function gatherProjectFrames(project: OrbcutProject, count = 4) {
   return extractRepresentativeFrames(asset.filePath, asset.duration || 5, count);
 }
 
+/**
+ * Abort expensive Gemini/FFmpeg work only when the HTTP response is actually
+ * disconnected. IncomingMessage "close" can fire after the request body has
+ * been consumed, even though the response is still being generated.
+ */
+function createResponseAbortController(res: express.Response): AbortController {
+  const controller = new AbortController();
+  res.on('close', () => {
+    if (!res.writableEnded) controller.abort();
+  });
+  return controller;
+}
+
 router.post('/test', async (req, res) => {
   try {
     const model = (req.body?.model as GeminiModelId) || 'gemini-4-hydrogen';
@@ -60,10 +73,7 @@ router.post('/test', async (req, res) => {
 });
 
 router.post('/commands', async (req, res) => {
-  const controller = new AbortController();
-  req.on('close', () => {
-    if (!res.writableEnded) controller.abort();
-  });
+  const controller = createResponseAbortController(res);
 
   try {
     const model = (req.body?.model as GeminiModelId) || 'gemini-4-hydrogen';
@@ -88,15 +98,14 @@ router.post('/commands', async (req, res) => {
     res.json({ rawPlan, validation });
   } catch (err) {
     const normalized = normalizeGeminiError(err);
-    res.status(normalized.status).json({ error: normalized.message, code: normalized.code });
+    if (!res.headersSent) {
+      res.status(normalized.status).json({ error: normalized.message, code: normalized.code });
+    }
   }
 });
 
 router.post('/analyze', async (req, res) => {
-  const controller = new AbortController();
-  req.on('close', () => {
-    if (!res.writableEnded) controller.abort();
-  });
+  const controller = createResponseAbortController(res);
 
   try {
     const model = (req.body?.model as GeminiModelId) || 'gemini-4-hydrogen';
@@ -115,15 +124,14 @@ router.post('/analyze', async (req, res) => {
     res.json({ analysis });
   } catch (err) {
     const normalized = normalizeGeminiError(err);
-    res.status(normalized.status).json({ error: normalized.message, code: normalized.code });
+    if (!res.headersSent) {
+      res.status(normalized.status).json({ error: normalized.message, code: normalized.code });
+    }
   }
 });
 
 router.post('/metadata', async (req, res) => {
-  const controller = new AbortController();
-  req.on('close', () => {
-    if (!res.writableEnded) controller.abort();
-  });
+  const controller = createResponseAbortController(res);
 
   try {
     const model = (req.body?.model as GeminiModelId) || 'gemini-4-hydrogen';
@@ -142,15 +150,14 @@ router.post('/metadata', async (req, res) => {
     res.json({ metadata });
   } catch (err) {
     const normalized = normalizeGeminiError(err);
-    res.status(normalized.status).json({ error: normalized.message, code: normalized.code });
+    if (!res.headersSent) {
+      res.status(normalized.status).json({ error: normalized.message, code: normalized.code });
+    }
   }
 });
 
 router.post('/captions', async (req, res) => {
-  const controller = new AbortController();
-  req.on('close', () => {
-    if (!res.writableEnded) controller.abort();
-  });
+  const controller = createResponseAbortController(res);
 
   try {
     const model = (req.body?.model as GeminiModelId) || 'gemini-4-hydrogen';
@@ -170,7 +177,9 @@ router.post('/captions', async (req, res) => {
     res.json({ captions });
   } catch (err) {
     const normalized = normalizeGeminiError(err);
-    res.status(normalized.status).json({ error: normalized.message, code: normalized.code });
+    if (!res.headersSent) {
+      res.status(normalized.status).json({ error: normalized.message, code: normalized.code });
+    }
   }
 });
 
