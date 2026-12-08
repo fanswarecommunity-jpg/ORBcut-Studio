@@ -1,0 +1,6 @@
+{
+  "name": "ORBCut Studio",
+  "description": "Free, cross-platform AI-assisted desktop video editor powered by FFmpeg, Tauri 2, SQLite, and optional Google Gemini integration.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
