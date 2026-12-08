@@ -1,43 +1,84 @@
 name: Release ORBCut Studio
 
 on:
-  push:
-    tags:
-      - "v*"
+  workflow_dispatch:
 
 permissions:
   contents: write
 
 concurrency:
-  group: orbcut-release-${{ github.ref }}
+  group: orbcut-release-manual
   cancel-in-progress: false
 
 jobs:
-  create-release:
-    name: Create tagged draft release
+  prepare-release:
+    name: Create version tag and draft release
     runs-on: ubuntu-latest
     outputs:
-      release_id: ${{ steps.create.outputs.id }}
+      tag_name: ${{ steps.version.outputs.tag_name }}
+      release_id: ${{ steps.create_release.outputs.id }}
     steps:
-      - name: Create draft release for this exact tag
-        id: create
+      - name: Checkout selected branch/commit
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+
+      - name: Validate and read project version
+        id: version
+        shell: bash
+        run: |
+          set -euo pipefail
+          PACKAGE_VERSION="$(node -p "require('./package.json').version")"
+          TAURI_VERSION="$(node -p "require('./src-tauri/tauri.conf.json').version")"
+          CARGO_VERSION="$(sed -n '/^\[package\]/,/^\[/s/^version = "\([^"]*\)".*/\1/p' src-tauri/Cargo.toml | head -n 1)"
+
+          if [[ -z "$PACKAGE_VERSION" || "$PACKAGE_VERSION" != "$TAURI_VERSION" || "$PACKAGE_VERSION" != "$CARGO_VERSION" ]]; then
+            echo "::error::Version mismatch. package.json=$PACKAGE_VERSION, tauri.conf.json=$TAURI_VERSION, Cargo.toml=$CARGO_VERSION. Set all three to the same version before releasing."
+            exit 1
+          fi
+
+          TAG="v${PACKAGE_VERSION}"
+          echo "tag_name=$TAG" >> "$GITHUB_OUTPUT"
+          echo "Release version: $PACKAGE_VERSION ($TAG)"
+
+      - name: Create Git tag automatically
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.version.outputs.tag_name }}
+          SHA: ${{ github.sha }}
+          REPOSITORY: ${{ github.repository }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if gh api "repos/$REPOSITORY/git/ref/tags/$TAG" >/dev/null 2>&1; then
+            echo "::error::Tag $TAG already exists. Increase the version in package.json, src-tauri/tauri.conf.json and src-tauri/Cargo.toml, commit the changes, then run this workflow again."
+            exit 1
+          fi
+          gh api --method POST "repos/$REPOSITORY/git/refs" \
+            -f "ref=refs/tags/$TAG" \
+            -f "sha=$SHA"
+          echo "Created $TAG at $SHA"
+
+      - name: Create draft GitHub Release automatically
+        id: create_release
         uses: softprops/action-gh-release@v2
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
-          tag_name: ${{ github.ref_name }}
-          name: ORBCut Studio ${{ github.ref_name }}
+          tag_name: ${{ steps.version.outputs.tag_name }}
+          name: ORBCut Studio ${{ steps.version.outputs.tag_name }}
+          target_commitish: ${{ github.sha }}
           draft: true
           generate_release_notes: true
 
   build-windows:
     name: Build Windows x64 installers
-    needs: create-release
+    needs: prepare-release
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.ref }}
+          ref: ${{ needs.prepare-release.outputs.tag_name }}
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -51,19 +92,19 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
-          releaseId: ${{ needs.create-release.outputs.release_id }}
-          tagName: ${{ github.ref_name }}
+          releaseId: ${{ needs.prepare-release.outputs.release_id }}
+          tagName: ${{ needs.prepare-release.outputs.tag_name }}
           releaseDraft: true
           args: --target x86_64-pc-windows-msvc --bundles nsis,msi
 
   build-linux:
     name: Build Linux x64 installers
-    needs: create-release
+    needs: prepare-release
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.ref }}
+          ref: ${{ needs.prepare-release.outputs.tag_name }}
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -84,25 +125,27 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
-          releaseId: ${{ needs.create-release.outputs.release_id }}
-          tagName: ${{ github.ref_name }}
+          releaseId: ${{ needs.prepare-release.outputs.release_id }}
+          tagName: ${{ needs.prepare-release.outputs.tag_name }}
           releaseDraft: true
           args: --target x86_64-unknown-linux-gnu --bundles appimage,deb
 
   build-macos:
     name: Build macOS DMG (${{ matrix.target }})
-    needs: create-release
+    needs: prepare-release
     strategy:
       fail-fast: false
       matrix:
         include:
           - target: aarch64-apple-darwin
+            runner: macos-latest
           - target: x86_64-apple-darwin
-    runs-on: macos-latest
+            runner: macos-26-intel
+    runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.ref }}
+          ref: ${{ needs.prepare-release.outputs.tag_name }}
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -116,20 +159,20 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
-          releaseId: ${{ needs.create-release.outputs.release_id }}
-          tagName: ${{ github.ref_name }}
+          releaseId: ${{ needs.prepare-release.outputs.release_id }}
+          tagName: ${{ needs.prepare-release.outputs.tag_name }}
           releaseDraft: true
           args: --target ${{ matrix.target }} --bundles dmg
 
   publish-release:
-    name: Verify assets and publish release
-    needs: [create-release, build-windows, build-linux, build-macos]
+    name: Verify installers and publish release
+    needs: [prepare-release, build-windows, build-linux, build-macos]
     runs-on: ubuntu-latest
     steps:
-      - name: Verify expected installer formats exist
+      - name: Verify all expected installer formats are attached
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAG: ${{ github.ref_name }}
+          TAG: ${{ needs.prepare-release.outputs.tag_name }}
           REPOSITORY: ${{ github.repository }}
         shell: bash
         run: |
@@ -144,9 +187,10 @@ jobs:
               exit 1
             fi
           done
-      - name: Publish completed release
+
+      - name: Publish completed GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAG: ${{ github.ref_name }}
+          TAG: ${{ needs.prepare-release.outputs.tag_name }}
           REPOSITORY: ${{ github.repository }}
         run: gh release edit "$TAG" --repo "$REPOSITORY" --draft=false --latest
