@@ -22,9 +22,7 @@ const { dataDir, mediaDir, thumbsDir } = ensureDataDirectories();
 const SAFE_ID_RE = /^[a-zA-Z0-9_-]+$/;
 
 const storage = multer.diskStorage({
-  destination: (_req, _file, cb) => {
-    cb(null, mediaDir);
-  },
+  destination: (_req, _file, cb) => cb(null, mediaDir),
   filename: (_req, file, cb) => {
     const ext = path.extname(file.originalname).replace(/[^a-zA-Z0-9.]/g, '').slice(0, 12);
     const id = `asset_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
@@ -34,15 +32,15 @@ const storage = multer.diskStorage({
 
 const upload = multer({
   storage,
-  limits: { fileSize: 500 * 1024 * 1024 },
+  limits: { fileSize: 500 * 1024 * 1024, files: 1 },
 });
 
 function inferMediaType(mimeType: string, filename: string): MediaType {
   const lower = filename.toLowerCase();
-  if (mimeType.startsWith('audio/') || /\.(mp3|wav|aac|ogg|flac|m4a)$/.test(lower)) {
+  if (mimeType.startsWith('audio/') || /\.(mp3|wav|aac|ogg|flac|m4a|opus|aiff?)$/.test(lower)) {
     return 'audio';
   }
-  if (mimeType.startsWith('image/') || /\.(png|jpe?g|webp|gif)$/.test(lower)) {
+  if (mimeType.startsWith('image/') || /\.(png|jpe?g|webp|gif|bmp|tiff?)$/.test(lower)) {
     return 'image';
   }
   return 'video';
@@ -53,36 +51,65 @@ function isConfinedToData(targetPath: string): boolean {
   return resolved.startsWith(dataDir + path.sep);
 }
 
+function parseSingleByteRange(
+  header: string,
+  fileSize: number
+): { start: number; end: number } | null {
+  if (fileSize <= 0) return null;
+  const match = /^bytes=(\d*)-(\d*)$/.exec(header.trim());
+  if (!match || (!match[1] && !match[2])) return null;
+
+  let start: number;
+  let end: number;
+  if (!match[1]) {
+    const suffixLength = Number(match[2]);
+    if (!Number.isSafeInteger(suffixLength) || suffixLength <= 0) return null;
+    start = Math.max(0, fileSize - suffixLength);
+    end = fileSize - 1;
+  } else {
+    start = Number(match[1]);
+    end = match[2] ? Number(match[2]) : fileSize - 1;
+    if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end)) return null;
+    if (start >= fileSize || end < start) return null;
+    end = Math.min(end, fileSize - 1);
+  }
+  return { start, end };
+}
+
 router.get('/', (_req, res) => {
   try {
-    const assets = listMediaAssets();
-    res.json({ assets });
+    res.json({ assets: listMediaAssets() });
   } catch (err) {
     res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to list media' });
   }
 });
 
 router.post('/upload', upload.single('file'), async (req, res) => {
+  let uploadedPath: string | undefined;
   try {
     if (!req.file) {
       res.status(400).json({ error: 'No media file uploaded' });
       return;
     }
 
-    const filePath = path.resolve(req.file.path);
-    if (!isConfinedToData(filePath)) {
+    uploadedPath = path.resolve(req.file.path);
+    if (!isConfinedToData(uploadedPath)) {
       res.status(400).json({ error: 'Invalid storage path' });
       return;
     }
 
     const mediaType = inferMediaType(req.file.mimetype, req.file.originalname);
-    const assetId = path.basename(filePath, path.extname(filePath));
-    const probed = await probeMediaFile(filePath);
+    const assetId = path.basename(uploadedPath, path.extname(uploadedPath));
+    const probed = await probeMediaFile(uploadedPath);
 
     let thumbnailUrl: string | undefined;
     const thumbPath = path.join(thumbsDir, `${assetId}.jpg`);
     if (mediaType === 'video') {
-      const ok = await generateThumbnail(filePath, thumbPath, Math.min(1, (probed.duration || 2) / 3));
+      const ok = await generateThumbnail(
+        uploadedPath,
+        thumbPath,
+        Math.min(1, (probed.duration || 2) / 3)
+      );
       if (ok) thumbnailUrl = `/api/media/thumb/${assetId}`;
     } else if (mediaType === 'image') {
       thumbnailUrl = `/api/media/file/${assetId}`;
@@ -90,14 +117,14 @@ router.post('/upload', upload.single('file'), async (req, res) => {
 
     const waveformPeaks =
       mediaType === 'audio' || (mediaType === 'video' && probed.channels)
-        ? await extractAudioPeaks(filePath, 48)
+        ? await extractAudioPeaks(uploadedPath, 48)
         : undefined;
 
     const asset: MediaAsset = {
       id: assetId,
       name: req.file.originalname,
       type: mediaType,
-      filePath,
+      filePath: uploadedPath,
       streamUrl: `/api/media/file/${assetId}`,
       thumbnailUrl,
       duration: mediaType === 'image' ? 5 : Math.max(0.5, probed.duration || 5),
@@ -116,6 +143,14 @@ router.post('/upload', upload.single('file'), async (req, res) => {
     upsertMediaAsset(asset);
     res.json({ asset });
   } catch (err) {
+    // A failed probe/thumbnail/waveform must not leave an orphaned upload behind.
+    if (uploadedPath && isConfinedToData(uploadedPath) && fs.existsSync(uploadedPath)) {
+      try {
+        fs.unlinkSync(uploadedPath);
+      } catch (cleanupError) {
+        console.error('Failed to clean up incomplete media upload:', cleanupError);
+      }
+    }
     res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to import media' });
   }
 });
@@ -134,6 +169,10 @@ router.get('/file/:id', (req, res) => {
   }
 
   const stat = fs.statSync(asset.filePath);
+  if (!stat.isFile()) {
+    res.status(404).json({ error: 'Media file not found' });
+    return;
+  }
   const fileSize = stat.size;
   const ext = path.extname(asset.filePath).toLowerCase();
   const mimeMap: Record<string, string> = {
@@ -141,31 +180,32 @@ router.get('/file/:id', (req, res) => {
     '.mov': 'video/quicktime',
     '.webm': 'video/webm',
     '.mkv': 'video/x-matroska',
+    '.avi': 'video/x-msvideo',
     '.wav': 'audio/wav',
     '.mp3': 'audio/mpeg',
     '.m4a': 'audio/mp4',
     '.ogg': 'audio/ogg',
+    '.flac': 'audio/flac',
     '.png': 'image/png',
     '.jpg': 'image/jpeg',
     '.jpeg': 'image/jpeg',
     '.webp': 'image/webp',
+    '.gif': 'image/gif',
   };
   const contentType = mimeMap[ext] ?? 'application/octet-stream';
 
-  const range = req.headers.range;
-  if (range) {
-    const parts = range.replace(/bytes=/, '').split('-');
-    const start = parseInt(parts[0], 10);
-    const end = parts[1] ? parseInt(parts[1], 10) : fileSize - 1;
-    if (Number.isNaN(start) || start >= fileSize || end >= fileSize) {
+  const rangeHeader = req.headers.range;
+  if (rangeHeader) {
+    const range = parseSingleByteRange(rangeHeader, fileSize);
+    if (!range) {
       res.status(416).setHeader('Content-Range', `bytes */${fileSize}`).end();
       return;
     }
-    const chunkSize = end - start + 1;
+    const { start, end } = range;
     res.writeHead(206, {
       'Content-Range': `bytes ${start}-${end}/${fileSize}`,
       'Accept-Ranges': 'bytes',
-      'Content-Length': chunkSize,
+      'Content-Length': end - start + 1,
       'Content-Type': contentType,
     });
     fs.createReadStream(asset.filePath, { start, end }).pipe(res);
