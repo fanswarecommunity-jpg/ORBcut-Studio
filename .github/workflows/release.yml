@@ -12,19 +12,17 @@ concurrency:
 
 jobs:
   prepare-release:
-    name: Create version tag and draft release
+    name: Prepare version tag and draft release
     runs-on: ubuntu-latest
-    timeout-minutes: 10
     outputs:
       tag_name: ${{ steps.version.outputs.tag_name }}
       release_id: ${{ steps.create_release.outputs.id }}
     steps:
-      - name: Checkout selected branch/commit
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
         with:
           ref: ${{ github.sha }}
 
-      - name: Validate and read project version
+      - name: Validate versions
         id: version
         shell: bash
         run: |
@@ -32,17 +30,13 @@ jobs:
           PACKAGE_VERSION="$(node -p "require('./package.json').version")"
           TAURI_VERSION="$(node -p "require('./src-tauri/tauri.conf.json').version")"
           CARGO_VERSION="$(sed -n '/^\[package\]/,/^\[/s/^version = "\([^"]*\)".*/\1/p' src-tauri/Cargo.toml | head -n 1)"
-
           if [[ -z "$PACKAGE_VERSION" || "$PACKAGE_VERSION" != "$TAURI_VERSION" || "$PACKAGE_VERSION" != "$CARGO_VERSION" ]]; then
-            echo "::error::Version mismatch. package.json=$PACKAGE_VERSION, tauri.conf.json=$TAURI_VERSION, Cargo.toml=$CARGO_VERSION."
+            echo "::error::Version mismatch: package=$PACKAGE_VERSION tauri=$TAURI_VERSION cargo=$CARGO_VERSION"
             exit 1
           fi
+          echo "tag_name=v$PACKAGE_VERSION" >> "$GITHUB_OUTPUT"
 
-          TAG="v${PACKAGE_VERSION}"
-          echo "tag_name=$TAG" >> "$GITHUB_OUTPUT"
-          echo "Release version: $PACKAGE_VERSION ($TAG)"
-
-      - name: Create Git tag automatically
+      - name: Create tag or safely reuse the tag from a cancelled run
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ steps.version.outputs.tag_name }}
@@ -51,16 +45,30 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          if gh api "repos/$REPOSITORY/git/ref/tags/$TAG" >/dev/null 2>&1; then
-            echo "::error::Tag $TAG already exists. Increase the version in package.json, src-tauri/tauri.conf.json and src-tauri/Cargo.toml, commit the changes, then run this workflow again."
-            exit 1
+          if gh api "repos/$REPOSITORY/git/ref/tags/$TAG" > tag-ref.json 2>/dev/null; then
+            EXISTING_SHA="$(jq -r '.object.sha' tag-ref.json)"
+            EXISTING_TYPE="$(jq -r '.object.type' tag-ref.json)"
+            if [[ "$EXISTING_TYPE" != "commit" ]]; then
+              echo "::error::Tag $TAG is annotated or points to a non-commit object; refusing to move it automatically."
+              exit 1
+            fi
+            if [[ "$EXISTING_SHA" != "$SHA" ]]; then
+              DRAFT_STATE="$(gh release view "$TAG" --repo "$REPOSITORY" --json isDraft --jq '.isDraft' 2>/dev/null || echo false)"
+              if [[ "$DRAFT_STATE" != "true" ]]; then
+                echo "::error::Tag $TAG points to another commit and its release is not a draft. Bump the app versions before a new release."
+                exit 1
+              fi
+              gh api --method PATCH "repos/$REPOSITORY/git/refs/tags/$TAG" -f "sha=$SHA" -F "force=true"
+              echo "Moved the existing unpublished draft tag $TAG to the selected commit."
+            else
+              echo "Reusing $TAG from the previous interrupted release."
+            fi
+          else
+            gh api --method POST "repos/$REPOSITORY/git/refs" \
+              -f "ref=refs/tags/$TAG" -f "sha=$SHA"
           fi
-          gh api --method POST "repos/$REPOSITORY/git/refs" \
-            -f "ref=refs/tags/$TAG" \
-            -f "sha=$SHA"
-          echo "Created $TAG at $SHA"
 
-      - name: Create draft GitHub Release automatically
+      - name: Create or update draft release
         id: create_release
         uses: softprops/action-gh-release@v2
         env:
@@ -76,7 +84,6 @@ jobs:
     name: Build Windows x64 installers
     needs: prepare-release
     runs-on: windows-latest
-    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
         with:
@@ -87,8 +94,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: x86_64-pc-windows-msvc
-      - name: Install frontend dependencies
-        run: npm install --no-package-lock
+      - run: npm install --no-package-lock
       - name: Build and upload Windows installers
         uses: tauri-apps/tauri-action@v1
         env:
@@ -103,7 +109,6 @@ jobs:
     name: Build Linux x64 installers
     needs: prepare-release
     runs-on: ubuntu-latest
-    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
         with:
@@ -111,18 +116,14 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - name: Install Linux Tauri dependencies
+      - name: Install Tauri system dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y \
-            libwebkit2gtk-4.1-dev \
-            build-essential curl wget file libxdo-dev libssl-dev \
-            libayatana-appindicator3-dev librsvg2-dev patchelf
+          sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential curl wget file libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev patchelf
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: x86_64-unknown-linux-gnu
-      - name: Install frontend dependencies
-        run: npm install --no-package-lock
+      - run: npm install --no-package-lock
       - name: Build and upload Linux installers
         uses: tauri-apps/tauri-action@v1
         env:
@@ -146,7 +147,6 @@ jobs:
           - target: x86_64-apple-darwin
             runner: macos-26-intel
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
         with:
@@ -157,8 +157,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.target }}
-      - name: Install frontend dependencies
-        run: npm install --no-package-lock
+      - run: npm install --no-package-lock
       - name: Build and upload macOS DMG
         uses: tauri-apps/tauri-action@v1
         env:
@@ -170,61 +169,48 @@ jobs:
           args: --target ${{ matrix.target }} --bundles dmg
 
   publish-release:
-    name: Verify installers, generate checksums and publish
+    name: Verify installers and publish public release
     needs: [prepare-release, build-windows, build-linux, build-macos]
+    if: ${{ needs.prepare-release.result == 'success' && needs.build-windows.result == 'success' && needs.build-linux.result == 'success' && needs.build-macos.result == 'success' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 15
     steps:
-      - name: Download release assets and generate SHA-256 checksums
+      - name: Download assets and generate SHA-256 checksums
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ needs.prepare-release.outputs.tag_name }}
           REPOSITORY: ${{ github.repository }}
           ASSET_DIR: ${{ runner.temp }}/orbcut-release-assets
-        shell: bash
         run: |
           set -euo pipefail
           mkdir -p "$ASSET_DIR"
           gh release download "$TAG" --repo "$REPOSITORY" --dir "$ASSET_DIR"
           test -n "$(find "$ASSET_DIR" -maxdepth 1 -type f -print -quit)"
-          (
-            cd "$ASSET_DIR"
-            sha256sum * > SHA256SUMS.txt
-          )
-          gh release upload "$TAG" "$ASSET_DIR/SHA256SUMS.txt" \
-            --repo "$REPOSITORY" --clobber
+          cd "$ASSET_DIR"
+          sha256sum * > SHA256SUMS.txt
+          gh release upload "$TAG" SHA256SUMS.txt --repo "$REPOSITORY" --clobber
 
-      - name: Verify all expected installer formats and both macOS architectures
+      - name: Verify all installer formats and both macOS architectures
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ needs.prepare-release.outputs.tag_name }}
           REPOSITORY: ${{ github.repository }}
-        shell: bash
         run: |
           set -euo pipefail
           ASSETS="$(gh release view "$TAG" --repo "$REPOSITORY" --json assets --jq '.assets[].name')"
-          echo "Release assets:"
-          printf '%s\n' "$ASSETS"
-
           for extension in msi exe AppImage deb; do
-            if ! printf '%s\n' "$ASSETS" | grep -Eiq "\\.${extension}$"; then
-              echo "::error::Missing expected installer format: .$extension"
-              exit 1
-            fi
+            printf '%s\n' "$ASSETS" | grep -Eiq "\\.${extension}$" || {
+              echo "::error::Missing installer .$extension"; exit 1;
+            }
           done
-
           DMG_COUNT="$(printf '%s\n' "$ASSETS" | grep -Eic '\.dmg$' || true)"
-          if [[ "$DMG_COUNT" -lt 2 ]]; then
-            echo "::error::Expected two macOS DMG installers (Apple Silicon and Intel), found $DMG_COUNT."
-            exit 1
-          fi
+          [[ "$DMG_COUNT" -ge 2 ]] || {
+            echo "::error::Expected Intel and Apple Silicon DMGs; found $DMG_COUNT"; exit 1;
+          }
+          printf '%s\n' "$ASSETS" | grep -Eiq 'SHA256SUMS\.txt$' || {
+            echo "::error::Missing SHA256SUMS.txt"; exit 1;
+          }
 
-          if ! printf '%s\n' "$ASSETS" | grep -Eiq 'SHA256SUMS\.txt$'; then
-            echo "::error::SHA256SUMS.txt was not uploaded."
-            exit 1
-          fi
-
-      - name: Publish completed GitHub Release
+      - name: Publish release publicly
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ needs.prepare-release.outputs.tag_name }}
