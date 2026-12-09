@@ -1,59 +1,50 @@
 # ORBCut Studio
 
-Free, cross-platform, offline-capable AI-assisted desktop video editor built with **React**, **TypeScript**, **Tailwind CSS**, **Tauri 2 (Rust)**, **FFmpeg / FFprobe**, **SQLite**, and optional **Google Gemini** integration.
+Free, cross-platform desktop video editor built with React, TypeScript, Tauri 2, Rust, FFmpeg, SQLite and optional Google Gemini integration.
 
-## Key Principles
+## Current architecture
 
-- **Free & Unwatermarked**: No subscriptions, feature paywalls, or export watermarks.
-- **Offline-First Core**: Importing, probing, timeline editing, preview compositing, SQLite persistence, and FFmpeg video rendering work without an internet connection.
-- **Optional Structured AI**: Google Gemini integration uses strict JSON schemas, validates every generated command against the active timeline, and requires explicit user confirmation before modifying clips.
-
-## Architecture
-
-- **Frontend (`src/`)**:
-  - `src/types/`: Strict TypeScript models for projects, tracks, clips, effects, transitions, keyframes, AI plans, and export configs.
-  - `src/engine/`: Pure functional multitrack timeline engine (`timelineEngine.ts`), timecode utilities (`timecode.ts`), and FFmpeg command/filter_complex builder (`ffmpegCommandBuilder.ts`).
-  - `src/ai/`: Schema validator (`commandSchema.ts`) and deterministic executor (`commandExecutor.ts`).
-  - `src/services/platformBridge.ts`: Runtime bridge routing transparently between Tauri 2 IPC (`window.__TAURI_INTERNALS__`) and the local Express multimedia server (`/api/*`).
-  - `src/components/`: Modular UI panels (`TopBar`, `LeftSidebarRail`, 9 tool drawers, `VideoPreviewStage`, `PropertiesInspector`, `MultitrackTimeline`, and `Export`/`Projects`/`Settings` modals).
-- **Local Multimedia Server (`server.ts`, `server/`)**:
-  - Runs Express + Vite middleware on port 3000 for browser-based development and preview.
-  - Uses `node:sqlite` (`DatabaseSync`) for SQLite project/media persistence, `ffmpeg`/`ffprobe` child processes (`shell: false`) for probing, thumbnails, waveform peaks, keyframe extraction, and MP4/MOV/WebM rendering, plus `@google/genai` server-side routes.
-- **Native Desktop Layer (`src-tauri/`)**:
-  - Tauri 2 + Rust backend with `rusqlite` SQLite persistence, `keyring` OS keychain credential storage (Windows Credential Manager, macOS Keychain, Linux Secret Service), and native `tokio::process::Command` FFprobe/FFmpeg execution.
-
-## Native Dependencies
-
-1. **Node.js 22+** and **npm**
-2. **FFmpeg & FFprobe** on `PATH` (required for media probing, waveform extraction, AI keyframe extraction, and video rendering)
-3. **Rust toolchain (`rustup`, `cargo`)** and Tauri 2 OS prerequisites:
-   - **Windows 10/11**: Microsoft C++ Build Tools, WebView2
-   - **Linux**: `libwebkit2gtk-4.1-dev`, `build-essential`, `libssl-dev`, `libayatana-appindicator3-dev`, `librsvg2-dev`, `patchelf`
-   - **macOS**: Xcode Command Line Tools
+- `src/`: React UI, timeline engine, AI command validation and platform bridge.
+- `server.ts` and `server/`: local Express development/browser backend, media handling, SQLite and Gemini API routes.
+- `src-tauri/`: native Tauri shell, Rust commands, SQLite persistence, OS credential storage and FFmpeg process management.
 
 ## Development
+
+Requirements:
+- Node.js 22+
+- npm
+- FFmpeg and FFprobe on `PATH` for media operations
+- Rust toolchain and the platform prerequisites documented by Tauri 2
+
+Install and run:
 
 ```bash
 npm install
 npm run dev
 ```
 
-Run unit tests and TypeScript checks:
+Checks:
 
 ```bash
 npm run lint
 npm test
+npm run build
 ```
 
-## Desktop Build (Tauri 2)
+## CI and releases
 
-```bash
-npx @tauri-apps/cli dev
-npx @tauri-apps/cli build
-```
+- `.github/workflows/ci.yml` validates TypeScript, unit tests, Vite build and Rust compilation.
+- `.github/workflows/release.yml` is started manually from **GitHub → Actions → Release ORBCut Studio → Run workflow**.
+- The release workflow reads the version from `package.json`, `src-tauri/tauri.conf.json` and `src-tauri/Cargo.toml`. All three must match.
+- It creates the `vX.Y.Z` tag and a draft GitHub Release automatically, builds Windows/Linux/macOS installers, attaches them, generates `SHA256SUMS.txt`, verifies the expected formats and publishes only when every required build succeeds.
+- A version tag can only be used once. For the next release, increment all three version fields and commit the change before running the workflow again.
 
-## CI/CD & Cross-Platform Status
+## Important known limitation — packaged desktop backend
 
-- `.github/workflows/ci.yml` runs TypeScript linting, Node unit tests, Vite build, and Rust `cargo check` across Ubuntu, Windows, and macOS runners.
-- `.github/workflows/release.yml` triggers on version tags (e.g. `git tag v1.0.0 && git push origin v1.0.0`) to build `.exe`/`.msi`, `.AppImage`/`.deb`, and `.dmg` artifacts into a draft release, publishing only if every OS job succeeds.
-- **Verification Scope**: The TypeScript engine, unit tests, Vite production bundle, Express + FFmpeg + SQLite server, and interactive UI have been verified in the Linux runtime environment. The Rust/Tauri native desktop binaries (`.exe`, `.msi`, `.AppImage`, `.deb`, `.dmg`) require running in a full Rust/Tauri desktop environment or GitHub Actions runner and have not been compiled in this container.
+The current native Tauri command registry does **not** yet implement every operation used by `src/services/platformBridge.ts`. In particular, media listing/import, Gemini AI requests and parts of export are still routed through the Express `/api/*` server, while the packaged Tauri application does not start that Express server. Therefore a successful CI build or installer generation does not prove that every feature works in the installed desktop application.
+
+Before describing the desktop app as production-ready, complete and test the native equivalents (or deliberately bundle/start a secured local backend) for media import/streaming, AI requests, export argument mapping and persistent project/media storage. The current Rust export command also accepts `ffmpeg_args`, `output_path` and `total_duration_sec`, while the frontend bridge currently sends `{ project, config }`; this contract must be reconciled.
+
+## FFmpeg
+
+The application currently expects `ffmpeg` and `ffprobe` to be installed and available on `PATH`. The installers do not yet bundle those executables. Add first-run diagnostics and a documented installation path, or bundle legally distributable builds after reviewing FFmpeg licensing and codec configuration.
