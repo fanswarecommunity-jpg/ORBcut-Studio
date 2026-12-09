@@ -62,7 +62,9 @@ pub async fn import_media_native(library: State<'_, MediaLibraryState>, file_nam
     if bytes.is_empty() { return Err("The selected file is empty.".into()); }
     if bytes.len() > 2_000_000_000 { return Err("Files larger than 2 GB are not supported by this importer.".into()); }
     let safe_name = PathBuf::from(&file_name).file_name().and_then(|s| s.to_str()).filter(|s| !s.is_empty()).ok_or("Invalid file name")?.to_string();
-    let ext = PathBuf::from(&safe_name).extension().and_then(|s| s.to_str()).unwrap_or("");
+    // Keep the PathBuf alive while `ext` borrows from it (fixes Rust E0716 on all platforms).
+    let safe_path = PathBuf::from(&safe_name);
+    let ext = safe_path.extension().and_then(|s| s.to_str()).unwrap_or("");
     if ext.is_empty() { return Err("The selected file has no extension.".into()); }
     let id = Uuid::new_v4().simple().to_string();
     let media_path = library.media_dir.join(format!("{id}.{ext}"));
