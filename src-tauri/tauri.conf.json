@@ -21,12 +21,24 @@
       }
     ],
     "security": {
-      "csp": "default-src 'self'; img-src 'self' data: blob: asset:; media-src 'self' data: blob: asset:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com;"
+      "csp": "default-src 'self'; img-src 'self' data: blob: asset: http://asset.localhost; media-src 'self' data: blob: asset: http://asset.localhost; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com;",
+      "assetProtocol": {
+        "enable": true,
+        "scope": [
+          "$APPDATA/media/**"
+        ]
+      }
     }
   },
   "bundle": {
     "active": true,
-    "targets": ["msi", "nsis", "appimage", "deb", "dmg"],
+    "targets": [
+      "msi",
+      "nsis",
+      "appimage",
+      "deb",
+      "dmg"
+    ],
     "icon": [
       "icons/icon.png",
       "icons/32x32.png",
@@ -42,7 +54,9 @@
     },
     "linux": {
       "deb": {
-        "depends": ["ffmpeg"]
+        "depends": [
+          "ffmpeg"
+        ]
       }
     }
   }

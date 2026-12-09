@@ -396,6 +396,42 @@ export const PropertiesInspector: React.FC<PropertiesInspectorProps> = ({
           </div>
         )}
 
+        {/* Advanced finishing controls */}
+        {(selectedClip.type === 'video' || selectedClip.type === 'image') && (
+          <div className="space-y-3 pb-3 border-b border-white/10">
+            <h3 className="text-[11px] font-semibold text-slate-300">Finishing & Effects</h3>
+            {([
+              ['Blur', 'blur', 0, 20, 1],
+              ['Vignette', 'vignette', 0, 1, 0.05],
+            ] as const).map(([label, key, min, max, step]) => (
+              <div className="space-y-1" key={key}>
+                <div className="flex justify-between"><label className="text-slate-400">{label}</label><span className="font-mono-tabular text-slate-200">{selectedClip.effects[key].toFixed(2)}</span></div>
+                <input aria-label={label} type="range" min={min} max={max} step={step} value={selectedClip.effects[key]} onChange={(e) => onUpdateClip(selectedClip.id, (c) => ({ ...c, effects: { ...c.effects, [key]: Number(e.target.value) } }))} className="w-full studio-slider" />
+              </div>
+            ))}
+            <div className="grid grid-cols-2 gap-2">
+              <label className="flex items-center justify-between rounded bg-[#0B0D11] px-2 py-1.5 text-slate-300">Grayscale<input type="checkbox" checked={selectedClip.effects.grayscale} onChange={(e) => onUpdateClip(selectedClip.id, (c) => ({ ...c, effects: { ...c.effects, grayscale: e.target.checked } }))} className="accent-cyan-500" /></label>
+              <label className="flex items-center justify-between rounded bg-[#0B0D11] px-2 py-1.5 text-slate-300">Sepia<input type="checkbox" checked={selectedClip.effects.sepia} onChange={(e) => onUpdateClip(selectedClip.id, (c) => ({ ...c, effects: { ...c.effects, sepia: e.target.checked } }))} className="accent-cyan-500" /></label>
+            </div>
+          </div>
+        )}
+
+        <div className="space-y-3 pb-3 border-b border-white/10">
+          <h3 className="text-[11px] font-semibold text-slate-300">Clip Transitions</h3>
+          {(['in', 'out'] as const).map((edge) => {
+            const transition = edge === 'in' ? selectedClip.transitionIn : selectedClip.transitionOut;
+            return <div key={edge} className="grid grid-cols-[70px_1fr] gap-2 items-center">
+              <label className="text-slate-400">Fade {edge}</label>
+              <div className="flex gap-2">
+                <select aria-label={`${edge} transition`} value={transition.type} onChange={(e) => onUpdateClip(selectedClip.id, (c) => ({ ...c, [edge === 'in' ? 'transitionIn' : 'transitionOut']: { ...transition, type: e.target.value as typeof transition.type } }))} className="min-w-0 flex-1 bg-[#0B0D11] border border-white/10 rounded px-2 py-1 text-slate-100">
+                  <option value="none">None</option><option value="fade">Fade</option><option value="dissolve">Dissolve</option><option value="slide-left">Slide</option><option value="wipe">Wipe</option>
+                </select>
+                <input aria-label={`${edge} transition duration`} type="number" min="0" max="5" step="0.1" value={transition.duration} onChange={(e) => onUpdateClip(selectedClip.id, (c) => ({ ...c, [edge === 'in' ? 'transitionIn' : 'transitionOut']: { ...transition, duration: Math.max(0, Number(e.target.value) || 0) } }))} className="w-16 bg-[#0B0D11] border border-white/10 rounded px-2 py-1 text-slate-100" />
+              </div>
+            </div>;
+          })}
+        </div>
+
         {/* Audio Properties */}
         {(selectedClip.type === 'video' || selectedClip.type === 'audio') && (
           <div className="space-y-3">
@@ -444,6 +480,14 @@ export const PropertiesInspector: React.FC<PropertiesInspectorProps> = ({
               />
             </div>
 
+            <div className="grid grid-cols-2 gap-2">
+              {(['fadeIn', 'fadeOut'] as const).map((key) => (
+                <div key={key} className="space-y-1">
+                  <label className="text-[11px] text-slate-400">{key === 'fadeIn' ? 'Audio fade in' : 'Audio fade out'}</label>
+                  <input type="number" min="0" max={Math.min(10, selectedClip.duration)} step="0.1" value={selectedClip.audio[key]} onChange={(e) => onUpdateClip(selectedClip.id, (c) => ({ ...c, audio: { ...c.audio, [key]: Math.max(0, Number(e.target.value) || 0) } }))} className="w-full bg-[#0B0D11] border border-white/10 rounded px-2 py-1 text-slate-100" />
+                </div>
+              ))}
+            </div>
             {selectedClip.type === 'video' && !selectedClip.audioDetached && (
               <button
                 type="button"

@@ -1,0 +1,28 @@
+ORBCUT STUDIO — ACTUALIZACIÓN DE CÓDIGO
+
+Incluye el proyecto completo actualizado.
+
+Cambios principales:
+- Importación nativa de medios mediante el selector de archivos de Tauri.
+- Copia de medios al directorio de datos de la aplicación, lectura de metadatos con FFprobe y biblioteca persistente.
+- Eliminación y listado nativos de medios registrados en Tauri.
+- Vista previa local habilitada mediante el protocolo de assets de Tauri.
+- Exportación nativa conectada con el contrato real de Rust, selector de destino, progreso, cancelación y resultado.
+- Persistencia SQLite con duración real del proyecto.
+- Mejoras del render: posición, rotación, escala, opacidad, velocidad de audio, pistas ocultas/silenciadas, subtítulos, stickers, fades y transiciones slide.
+- Nuevos controles de edición: blur, viñeta, blanco y negro, sepia, transiciones por clip y fades de audio.
+- Guardado automático con debounce.
+- Pruebas adicionales para los filtros avanzados de exportación.
+
+Requisitos:
+- Node.js 22+ y npm para desarrollo/build.
+- Rust y los prerrequisitos de Tauri 2 para compilar la app de escritorio.
+- FFmpeg y FFprobe instalados y disponibles en PATH.
+
+Validación realizada en este entorno:
+- 43 archivos TypeScript/TSX transpilan sin diagnósticos sintácticos.
+- Archivos JSON de configuración validados.
+- Smoke tests de FFmpeg para composición, alpha fade, slide, captions, stickers y audio atempo.
+
+No se pudo ejecutar npm lint/test/build ni cargo check en este entorno: no estaban instaladas las dependencias del proyecto y no se pudo completar la instalación de npm; tampoco estaba disponible el toolchain de Rust.
+La integración nativa de Gemini sigue dependiendo del servicio Express de desarrollo; el editor nativo, biblioteca, SQLite y exportación no requieren Gemini.

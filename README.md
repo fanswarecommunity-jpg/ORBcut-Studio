@@ -39,12 +39,18 @@ npm run build
 - It creates the `vX.Y.Z` tag and a draft GitHub Release automatically, builds Windows/Linux/macOS installers, attaches them, generates `SHA256SUMS.txt`, verifies the expected formats and publishes only when every required build succeeds.
 - A version tag can only be used once. For the next release, increment all three version fields and commit the change before running the workflow again.
 
-## Important known limitation — packaged desktop backend
+## Desktop runtime notes
 
-The current native Tauri command registry does **not** yet implement every operation used by `src/services/platformBridge.ts`. In particular, media listing/import, Gemini AI requests and parts of export are still routed through the Express `/api/*` server, while the packaged Tauri application does not start that Express server. Therefore a successful CI build or installer generation does not prove that every feature works in the installed desktop application.
+The native desktop path now uses Tauri commands for importing/copying media into the application data directory, scanning and deleting imported media, SQLite project persistence, and FFmpeg export. Media previews use Tauri's scoped asset protocol; exports ask for a destination with the native save dialog and report FFmpeg progress/cancellation.
 
-Before describing the desktop app as production-ready, complete and test the native equivalents (or deliberately bundle/start a secured local backend) for media import/streaming, AI requests, export argument mapping and persistent project/media storage. The current Rust export command also accepts `ffmpeg_args`, `output_path` and `total_duration_sec`, while the frontend bridge currently sends `{ project, config }`; this contract must be reconciled.
+The editor includes a multi-track timeline, clip splitting/trimming/duplication, undo/redo, transform controls (position, scale, rotation and opacity), playback speed, per-clip volume and fades, color grading, blur/vignette/monochrome/sepia, text and sticker overlays, captions, transitions, presets and MP4/MOV/WebM export.
+
+The optional Gemini assistant still uses the Express `/api/ai/*` service and is not available in the packaged native-only runtime. Native editing, project storage, media import and export do not require an AI key. Browser/server development mode can use the Gemini service configured through environment variables.
+
+## Validation scope
+
+A local FFmpeg smoke export was run against the overlay, alpha-fade, slide-in and caption filter graph. Full TypeScript/Vite and Rust builds must still be run on a machine with the project dependencies and Rust toolchain installed; those toolchains were not available in the editing environment.
 
 ## FFmpeg
 
-The application currently expects `ffmpeg` and `ffprobe` to be installed and available on `PATH`. The installers do not yet bundle those executables. Add first-run diagnostics and a documented installation path, or bundle legally distributable builds after reviewing FFmpeg licensing and codec configuration.
+The application currently expects `ffmpeg` and `ffprobe` to be installed and available on `PATH`; the installers do not bundle those executables. Install a build that includes the codecs you need (for example H.264/AAC for MP4 and VP9/Opus for WebM). The app reports when FFmpeg is missing, but a self-contained FFmpeg bundle still needs to be added after reviewing licensing and codec configuration.

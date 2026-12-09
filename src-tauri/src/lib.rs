@@ -26,6 +26,9 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             commands::media::get_system_capabilities,
             commands::media::probe_media_native,
+            commands::media::import_media_files,
+            commands::media::list_media_assets,
+            commands::media::delete_media_asset,
             commands::project::save_project_sqlite,
             commands::project::load_project_sqlite,
             commands::project::list_projects_sqlite,

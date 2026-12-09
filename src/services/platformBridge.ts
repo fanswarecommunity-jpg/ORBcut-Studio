@@ -7,6 +7,9 @@ import type {
 } from '../types/ai';
 import type { ExportConfig, ExportJobStatus } from '../types/export';
 import type { MediaAsset, OrbcutProject, ProjectSummary } from '../types/project';
+import { buildExportArgs } from '../engine/ffmpegCommandBuilder';
+import { save } from '@tauri-apps/plugin-dialog';
+import { convertFileSrc } from '@tauri-apps/api/core';
 
 export interface SystemCapabilities {
   runtime: 'tauri-native' | 'express-local';
@@ -53,13 +56,16 @@ export async function getSystemCapabilities(): Promise<SystemCapabilities> {
 
 export async function listMediaAssets(): Promise<MediaAsset[]> {
   if (isTauriRuntime()) {
-    return tauriInvoke<MediaAsset[]>('list_media_assets');
+    return (await tauriInvoke<MediaAsset[]>('list_media_assets')).map((asset) => ({ ...asset, streamUrl: convertFileSrc(asset.filePath) }));
   }
   const data = await fetchJson<{ assets: MediaAsset[] }>('/api/media');
   return data.assets;
 }
 
 export async function uploadMediaFile(file: File): Promise<MediaAsset> {
+  if (isTauriRuntime()) {
+    throw new Error('Use the native media picker to import files in the desktop app.');
+  }
   const form = new FormData();
   form.append('file', file);
   const data = await fetchJson<{ asset: MediaAsset }>('/api/media/upload', {
@@ -67,6 +73,18 @@ export async function uploadMediaFile(file: File): Promise<MediaAsset> {
     body: form,
   });
   return data.asset;
+}
+
+export async function importNativeMediaFiles(): Promise<MediaAsset[]> {
+  if (!isTauriRuntime()) return [];
+  const { open } = await import('@tauri-apps/plugin-dialog');
+  const selected = await open({
+    multiple: true,
+    filters: [{ name: 'Media', extensions: ['mp4','mov','mkv','webm','avi','mp3','wav','m4a','aac','flac','ogg','png','jpg','jpeg','webp','gif'] }]
+  });
+  if (!selected) return [];
+  const paths = Array.isArray(selected) ? selected : [selected];
+  return (await tauriInvoke<MediaAsset[]>('import_media_files', { paths })).map((asset) => ({ ...asset, streamUrl: convertFileSrc(asset.filePath) }));
 }
 
 export async function deleteMediaAsset(id: string): Promise<void> {
@@ -117,7 +135,17 @@ export async function startExportJob(
   config: ExportConfig
 ): Promise<ExportJobStatus> {
   if (isTauriRuntime()) {
-    return tauriInvoke<ExportJobStatus>('start_export_ffmpeg', { project, config });
+    const extension = config.container;
+    const outputPath = await save({
+      title: 'Export video',
+      defaultPath: `${config.outputFileName || 'orbcut_export'}.${extension}`,
+      filters: [{ name: extension.toUpperCase(), extensions: [extension] }],
+    });
+    if (!outputPath) throw new Error('Export cancelled: no output location selected.');
+    const ffmpegArgs = buildExportArgs(project, config, (asset) => asset.filePath, outputPath);
+    return tauriInvoke<ExportJobStatus>('start_export_ffmpeg', {
+      ffmpegArgs, outputPath, totalDurationSec: Math.max(1, ...project.clips.map(c => c.startTime + c.duration))
+    });
   }
   const data = await fetchJson<{ status: ExportJobStatus }>('/api/export/start', {
     method: 'POST',
@@ -145,17 +173,23 @@ export async function cancelExportJob(jobId: string): Promise<void> {
   await fetchJson(`/api/export/cancel/${encodeURIComponent(jobId)}`, { method: 'POST' });
 }
 
+async function aiRequest<T>(url: string, body: unknown, signal?: AbortSignal): Promise<T> {
+  if (isTauriRuntime()) {
+    throw new Error('AI requests need the optional ORBCut AI service. Browser/server mode supports it; native editing and exports work offline.');
+  }
+  return fetchJson<T>(url, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body), signal,
+  });
+}
+
 export async function testAiConnection(model: GeminiModelId): Promise<{
   ok: boolean;
   model: string;
   latencyMs: number;
   message: string;
 }> {
-  return fetchJson('/api/ai/test', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ model }),
-  });
+  return aiRequest('/api/ai/test', { model });
 }
 
 export async function requestAiCommands(
@@ -164,12 +198,7 @@ export async function requestAiCommands(
   project: OrbcutProject,
   signal?: AbortSignal
 ): Promise<{ validation: AiValidationResult }> {
-  return fetchJson('/api/ai/commands', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ model, prompt, project }),
-    signal,
-  });
+  return aiRequest('/api/ai/commands', { model, prompt, project }, signal);
 }
 
 export async function requestAiSceneAnalysis(
@@ -177,12 +206,7 @@ export async function requestAiSceneAnalysis(
   project: OrbcutProject,
   signal?: AbortSignal
 ): Promise<{ analysis: AiSceneAnalysis }> {
-  return fetchJson('/api/ai/analyze', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ model, project }),
-    signal,
-  });
+  return aiRequest('/api/ai/analyze', { model, project }, signal);
 }
 
 export async function requestAiMetadata(
@@ -190,12 +214,7 @@ export async function requestAiMetadata(
   project: OrbcutProject,
   signal?: AbortSignal
 ): Promise<{ metadata: AiMetadataPackage }> {
-  return fetchJson('/api/ai/metadata', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ model, project }),
-    signal,
-  });
+  return aiRequest('/api/ai/metadata', { model, project }, signal);
 }
 
 export async function requestAiCaptions(
@@ -204,10 +223,5 @@ export async function requestAiCaptions(
   targetLanguage: string,
   signal?: AbortSignal
 ): Promise<{ captions: AiSubtitleResult }> {
-  return fetchJson('/api/ai/captions', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ model, project, targetLanguage }),
-    signal,
-  });
+  return aiRequest('/api/ai/captions', { model, project, targetLanguage }, signal);
 }

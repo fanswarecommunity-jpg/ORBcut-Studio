@@ -94,14 +94,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               <div className="flex justify-between">
                 <span className="text-slate-400">SQLite Persistence</span>
                 <span className="text-slate-200">
-                  {capabilities?.sqliteReady ? 'Connected (data/orbcut.db)' : 'Unavailable'}
+                  {capabilities?.sqliteReady ? 'Connected (application data)' : 'Unavailable'}
                 </span>
               </div>
               <div className="flex justify-between">
                 <span className="text-slate-400">Gemini AI Service</span>
                 <span className="text-slate-200">
                   {capabilities?.geminiConfigured
-                    ? 'Configured via server secret'
+                    ? (capabilities?.runtime === 'tauri-native' ? 'Credential stored in OS vault' : 'Configured via server secret')
                     : 'Not configured (offline editing active)'}
                 </span>
               </div>
