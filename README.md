@@ -1,29 +1,47 @@
 # ORBCut Studio
 
-Free, cross-platform desktop video editor built with React, TypeScript, Tauri 2, Rust, FFmpeg, SQLite and optional Google Gemini integration.
+Free, cross-platform desktop video editor built with React, TypeScript, Tauri 2, Rust, FFmpeg and SQLite. The browser development mode uses a local Express service; the desktop build uses native Tauri commands for its media library, project database and export process.
 
-## Current architecture
+## Editing features
 
-- `src/`: React UI, timeline engine, AI command validation and platform bridge.
-- `server.ts` and `server/`: local Express development/browser backend, media handling, SQLite and Gemini API routes.
-- `src-tauri/`: native Tauri shell, Rust commands, SQLite persistence, OS credential storage and FFmpeg process management.
+- Multi-track timeline for video, images, audio, text and sticker overlays.
+- Clip trimming, splitting, duplication, positioning, scaling, rotation and opacity.
+- Playback speed, clip volume, mute, audio fade-in and fade-out.
+- Color controls: brightness, contrast, saturation, grayscale and sepia.
+- Blur and vignette effects plus cinematic, monochrome, warm, daylight, vivid, vintage film, soft pastel, high contrast, cool night and sunset presets.
+- Text overlays with font size, color, alignment and background.
+- Sticker overlays with color and label.
+- Fade and slide-left transitions.
+- MP4, MOV and WebM export presets with resolution, frame-rate and bitrate settings.
+- Project persistence through SQLite and a persistent local media library.
 
-## Development
+## Requirements
 
-Requirements:
-- Node.js 22+
-- npm
-- FFmpeg and FFprobe on `PATH` for media operations
-- Rust toolchain and the platform prerequisites documented by Tauri 2
+- Node.js 22+ and npm.
+- FFmpeg and FFprobe installed and available on `PATH`.
+- Rust toolchain and the platform prerequisites documented by Tauri 2 to build the desktop app.
 
-Install and run:
+FFmpeg and FFprobe are currently external requirements; they are not bundled inside the installers. Install a build that includes the codecs you need (H.264/AAC for the default MP4 profile).
+
+## Run in browser development mode
 
 ```bash
 npm install
 npm run dev
 ```
 
-Checks:
+Open the local URL printed in the terminal (default: `http://localhost:3000`). The browser mode uses the Express backend for media, projects, export and Gemini endpoints.
+
+## Run the desktop app in development
+
+```bash
+npm install
+npm run tauri dev
+```
+
+The desktop media picker copies selected files into the application's data directory. The native media library stores metadata sidecars beside the copied files. The native export flow asks for an output destination and reads FFmpeg progress from its progress pipe.
+
+## Checks
 
 ```bash
 npm run lint
@@ -31,26 +49,24 @@ npm test
 npm run build
 ```
 
-## CI and releases
+## Cross-platform builds and releases
 
-- `.github/workflows/ci.yml` validates TypeScript, unit tests, Vite build and Rust compilation.
-- `.github/workflows/release.yml` is started manually from **GitHub → Actions → Release ORBCut Studio → Run workflow**.
-- The release workflow reads the version from `package.json`, `src-tauri/tauri.conf.json` and `src-tauri/Cargo.toml`. All three must match.
-- It creates the `vX.Y.Z` tag and a draft GitHub Release automatically, builds Windows/Linux/macOS installers, attaches them, generates `SHA256SUMS.txt`, verifies the expected formats and publishes only when every required build succeeds.
-- A version tag can only be used once. For the next release, increment all three version fields and commit the change before running the workflow again.
+Tauri is configured for Windows, Linux and macOS. The release workflow targets:
+- Windows: NSIS `.exe` and MSI `.msi`.
+- Linux: AppImage and `.deb`.
+- macOS: Intel and Apple Silicon `.dmg` builds.
 
-## Desktop runtime notes
+To create a release, open **GitHub → Actions → Release ORBCut Studio → Run workflow**. The workflow reads the version from `package.json`, `src-tauri/tauri.conf.json` and `src-tauri/Cargo.toml`; all three must match. It creates the version tag and GitHub Release, builds installers, attaches them, generates checksums and publishes only after verification. A version tag can only be used once, so increment all three version fields before the next release.
 
-The native desktop path now uses Tauri commands for importing/copying media into the application data directory, scanning and deleting imported media, SQLite project persistence, and FFmpeg export. Media previews use Tauri's scoped asset protocol; exports ask for a destination with the native save dialog and report FFmpeg progress/cancellation.
+## Current limitations
 
-The editor includes a multi-track timeline, clip splitting/trimming/duplication, undo/redo, transform controls (position, scale, rotation and opacity), playback speed, per-clip volume and fades, color grading, blur/vignette/monochrome/sepia, text and sticker overlays, captions, transitions, presets and MP4/MOV/WebM export.
+- Gemini AI routes still use the local Express `/api/ai/*` service. They work in browser development mode when `GEMINI_API_KEY` is configured, but native desktop Gemini integration is not complete yet.
+- FFmpeg/FFprobe are not bundled; users must install them and make them available on `PATH`.
+- The media import command uses the native file picker for normal desktop imports. Drag-and-drop still transfers file bytes through the frontend bridge, so the picker is recommended for very large source files.
+- The native render path has smoke-tested filter graphs for transformed video, text, sticker overlays, slide transitions and variable-speed audio. Full end-to-end builds and packaging still need to be run on Windows, Linux and macOS.
 
-The optional Gemini assistant still uses the Express `/api/ai/*` service and is not available in the packaged native-only runtime. Native editing, project storage, media import and export do not require an AI key. Browser/server development mode can use the Gemini service configured through environment variables.
+## Project layout
 
-## Validation scope
-
-A local FFmpeg smoke export was run against the overlay, alpha-fade, slide-in and caption filter graph. Full TypeScript/Vite and Rust builds must still be run on a machine with the project dependencies and Rust toolchain installed; those toolchains were not available in the editing environment.
-
-## FFmpeg
-
-The application currently expects `ffmpeg` and `ffprobe` to be installed and available on `PATH`; the installers do not bundle those executables. Install a build that includes the codecs you need (for example H.264/AAC for MP4 and VP9/Opus for WebM). The app reports when FFmpeg is missing, but a self-contained FFmpeg bundle still needs to be added after reviewing licensing and codec configuration.
+- `src/`: React UI, timeline engine, editor panels and platform bridge.
+- `server.ts` and `server/`: browser/development Express backend, media handling, SQLite and Gemini API routes.
+- `src-tauri/`: native Tauri shell, Rust commands, SQLite persistence, OS credential storage and FFmpeg process management.

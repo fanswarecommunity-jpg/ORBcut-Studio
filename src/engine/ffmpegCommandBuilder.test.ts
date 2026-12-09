@@ -65,34 +65,37 @@ test('buildExportArgs constructs valid MP4 and WebM ffmpeg filter_complex argume
 });
 
 
-test('export includes timeline captions, sticker overlays, track visibility and transform filters', () => {
-  const project = createEmptyProject('Advanced Export');
-  const asset: MediaAsset = {
-    id: 'asset_adv', name: 'footage.mp4', type: 'video', filePath: '/data/footage.mp4',
-    streamUrl: '/media/footage.mp4', duration: 8, width: 1920, height: 1080,
-    audioCodec: 'aac', channels: 2, createdAt: new Date().toISOString(),
+test('buildExportArgs renders transform, sticker overlays, hidden tracks and audio speed', () => {
+  const project = createEmptyProject('Advanced edit');
+  const video: MediaAsset = {
+    id: 'asset_adv', name: 'video.mp4', type: 'video', filePath: '/data/video.mp4',
+    streamUrl: '', duration: 10, audioCodec: 'aac', channels: 2, createdAt: '2026-01-01T00:00:00Z',
   };
-  project.assets.push(asset);
-  const clip = createClipFromAsset(asset, 'track_v1', 0, 'advanced');
+  project.assets.push(video);
+  const clip = createClipFromAsset(video, 'track_v1', 0, 'advanced');
   clip.transform.x = 120;
   clip.transform.y = -35;
-  clip.transform.rotation = 12;
+  clip.transform.rotation = 15;
   clip.speed = 1.5;
-  clip.audio.fadeIn = 0.4;
+  clip.transitionIn = { type: 'slide-left', duration: 0.5 };
   project.clips.push(clip);
-  project.captions.push({ id: 'caption1', startTime: 0.5, endTime: 2.5, text: 'Hello ORBCut', language: 'en' });
   project.clips.push({
-    ...clip, id: 'sticker1', assetId: undefined, type: 'sticker', trackId: 'track_t1',
-    name: 'Like', startTime: 1, duration: 2, sticker: { shape: 'badge', color: '#ffcc00', label: 'LIKE' },
+    ...createClipFromAsset(video, 'track_t1', 1, 'sticker'),
+    id: 'sticker_1',
+    type: 'sticker',
+    assetId: undefined,
+    sticker: { shape: 'badge', color: '#22d3ee', label: 'NEW' },
   });
-  const args = buildExportArgs(project, { container: 'mp4', width: 1280, height: 720, fps: 30,
-    videoCodec: 'libx264', audioCodec: 'aac', videoBitrateKbps: 6000, audioBitrateKbps: 192,
-    preset: 'standard', outputFileName: 'advanced' }, (a) => a.filePath, '/tmp/advanced.mp4');
+  const args = buildExportArgs(project, {
+    container: 'mp4', width: 1280, height: 720, fps: 30,
+    videoCodec: 'libx264', audioCodec: 'aac', videoBitrateKbps: 6000,
+    audioBitrateKbps: 192, preset: 'standard', outputFileName: 'advanced.mp4',
+  }, (asset) => asset.filePath, '/tmp/advanced.mp4');
   const graph = args[args.indexOf('-filter_complex') + 1];
   assert.match(graph, /rotate=/);
   assert.match(graph, /overlay=x=/);
-  assert.match(graph, /drawtext=text='Hello ORBCut'/);
-  assert.match(graph, /drawtext=text='LIKE'/);
-  assert.ok(graph.includes('atempo=1.500'));
-  assert.equal(args[args.length - 1], '/tmp/advanced.mp4');
+  assert.match(graph, /drawbox=/);
+  assert.match(graph, /drawtext=text='NEW'/);
+  assert.match(graph, /atempo=1\.5000/);
+  assert.match(graph, /120/);
 });

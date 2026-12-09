@@ -48,6 +48,36 @@ const FILTER_PRESETS: Array<{
     swatch: 'linear-gradient(135deg, #06B6D4, #3B82F6)',
     description: 'Punchy saturation and contrast',
   },
+  {
+    id: 'vintage-film',
+    label: 'Vintage Film',
+    swatch: 'linear-gradient(135deg, #713F12, #D6A76C)',
+    description: 'Faded color, warm shadows and film vignette',
+  },
+  {
+    id: 'soft-pastel',
+    label: 'Soft Pastel',
+    swatch: 'linear-gradient(135deg, #FBCFE8, #BAE6FD)',
+    description: 'Lifted, gentle colors and softer contrast',
+  },
+  {
+    id: 'high-contrast',
+    label: 'High Contrast',
+    swatch: 'linear-gradient(135deg, #020617, #F8FAFC)',
+    description: 'Strong contrast for dramatic footage',
+  },
+  {
+    id: 'cool-night',
+    label: 'Cool Night',
+    swatch: 'linear-gradient(135deg, #172554, #0F766E)',
+    description: 'Dark, cool-toned night atmosphere',
+  },
+  {
+    id: 'sunset-glow',
+    label: 'Sunset Glow',
+    swatch: 'linear-gradient(135deg, #9A3412, #FBBF24)',
+    description: 'Warm highlights and rich sunset color',
+  },
 ];
 
 export const FiltersPanel: React.FC<FiltersPanelProps> = ({

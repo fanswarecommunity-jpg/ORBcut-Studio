@@ -19,6 +19,9 @@ pub fn run() {
             std::fs::create_dir_all(&app_data_dir)?;
             let db_path = app_data_dir.join("orbcut.db");
             db::sqlite::init_db(&db_path).map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e))?;
+            let media_dir = app_data_dir.join("media");
+            std::fs::create_dir_all(&media_dir)?;
+            app.manage(commands::media::MediaLibraryState { media_dir });
             app.manage(db::sqlite::DbState { db_path });
             app.manage(Arc::new(Mutex::new(ExportState::default())));
             Ok(())
@@ -26,7 +29,8 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             commands::media::get_system_capabilities,
             commands::media::probe_media_native,
-            commands::media::import_media_files,
+            commands::media::import_media_native,
+            commands::media::import_media_from_path,
             commands::media::list_media_assets,
             commands::media::delete_media_asset,
             commands::project::save_project_sqlite,

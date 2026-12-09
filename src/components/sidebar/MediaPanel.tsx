@@ -2,11 +2,11 @@ import React, { useRef, useState } from 'react';
 import { Film, Image as ImageIcon, Music, Plus, Trash2, Upload } from 'lucide-react';
 import type { MediaAsset } from '../../types/project';
 import { formatShortDuration } from '../../engine/timecode';
-import { isTauriRuntime } from '../../services/platformBridge';
 
 interface MediaPanelProps {
   assets: MediaAsset[];
   onImportFiles: (files: FileList) => Promise<void>;
+  onPickFiles?: () => Promise<void>;
   onAddAssetToTimeline: (asset: MediaAsset) => void;
   onDeleteAsset: (assetId: string) => void;
   isUploading: boolean;
@@ -16,6 +16,7 @@ interface MediaPanelProps {
 export const MediaPanel: React.FC<MediaPanelProps> = ({
   assets,
   onImportFiles,
+  onPickFiles,
   onAddAssetToTimeline,
   onDeleteAsset,
   isUploading,
@@ -70,7 +71,7 @@ export const MediaPanel: React.FC<MediaPanelProps> = ({
         >
           <button
             type="button"
-            onClick={() => { if (isTauriRuntime()) void onImportFiles(new DataTransfer().files); else inputRef.current?.click(); }}
+            onClick={() => { if (onPickFiles) void onPickFiles(); else inputRef.current?.click(); }}
             disabled={isUploading}
             className="w-full flex flex-col items-center gap-1.5 cursor-pointer disabled:opacity-50"
           >

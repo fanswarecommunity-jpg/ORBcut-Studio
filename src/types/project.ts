@@ -9,7 +9,12 @@ export type FilterPresetId =
   | 'monochrome-noir'
   | 'warm-analog'
   | 'crisp-daylight'
-  | 'vivid-studio';
+  | 'vivid-studio'
+  | 'vintage-film'
+  | 'soft-pastel'
+  | 'high-contrast'
+  | 'cool-night'
+  | 'sunset-glow';
 
 export interface MediaAsset {
   id: string;

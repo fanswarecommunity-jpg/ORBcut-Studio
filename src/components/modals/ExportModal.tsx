@@ -8,7 +8,6 @@ import {
   type ExportQualityPreset,
 } from '../../types/export';
 import type { OrbcutProject } from '../../types/project';
-import { isTauriRuntime } from '../../services/platformBridge';
 import {
   cancelExportJob,
   getExportJobStatus,
@@ -264,16 +263,20 @@ export const ExportModal: React.FC<ExportModalProps> = ({
               )}
 
               {job.state === 'completed' && job.outputUrl && (
-                isTauriRuntime() ? (
-                  <div className="mt-2 rounded bg-emerald-500/10 border border-emerald-500/20 p-2 text-emerald-200">
-                    <p className="font-semibold">Export saved successfully</p>
-                    <p className="mt-1 break-all text-[10px] text-emerald-100/75">{job.outputPath || job.outputUrl}</p>
-                  </div>
-                ) : (
-                  <a href={job.outputUrl} download={`${outputFileName}.${container}`} className="mt-2 w-full py-2 rounded-md bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-semibold flex items-center justify-center gap-1.5 transition-colors">
-                    <Download className="w-4 h-4" /><span>Download Rendered {container.toUpperCase()}</span>
-                  </a>
-                )
+                <a
+                  href={job.outputUrl}
+                  download={`${outputFileName}.${container}`}
+                  className="mt-2 w-full py-2 rounded-md bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-semibold flex items-center justify-center gap-1.5 transition-colors"
+                >
+                  <Download className="w-4 h-4" />
+                  <span>Download Rendered {container.toUpperCase()}</span>
+                </a>
+              )}
+              {job.state === 'completed' && job.outputPath && (
+                <div className="mt-2 rounded-md bg-emerald-500/10 border border-emerald-500/20 p-2">
+                  <p className="text-[11px] text-emerald-300 font-medium">Export saved successfully</p>
+                  <p className="mt-1 text-[10px] text-slate-300 break-all select-text">{job.outputPath}</p>
+                </div>
               )}
             </div>
           )}

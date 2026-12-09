@@ -83,6 +83,46 @@ export const FILTER_PRESET_VALUES: Record<FilterPresetId, Partial<ClipEffects>> 
     sepia: false,
     vignette: 0.15,
   },
+  'vintage-film': {
+    brightness: 0.02,
+    contrast: 0.92,
+    saturation: 0.72,
+    grayscale: false,
+    sepia: true,
+    vignette: 0.38,
+  },
+  'soft-pastel': {
+    brightness: 0.08,
+    contrast: 0.88,
+    saturation: 0.82,
+    grayscale: false,
+    sepia: false,
+    vignette: 0.05,
+  },
+  'high-contrast': {
+    brightness: -0.02,
+    contrast: 1.55,
+    saturation: 1.08,
+    grayscale: false,
+    sepia: false,
+    vignette: 0.18,
+  },
+  'cool-night': {
+    brightness: -0.12,
+    contrast: 1.24,
+    saturation: 0.78,
+    grayscale: false,
+    sepia: false,
+    vignette: 0.42,
+  },
+  'sunset-glow': {
+    brightness: 0.09,
+    contrast: 1.12,
+    saturation: 1.28,
+    grayscale: false,
+    sepia: true,
+    vignette: 0.12,
+  },
 };
 
 export function createEmptyProject(name = 'Untitled Studio Project'): OrbcutProject {

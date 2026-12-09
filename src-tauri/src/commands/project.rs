@@ -26,13 +26,15 @@ pub fn save_project_sqlite(db: State<DbState>, project: Value) -> Result<Value, 
         .pointer("/settings/height")
         .and_then(|v| v.as_i64())
         .unwrap_or(720);
-    let clip_array = project.get("clips").and_then(|v| v.as_array());
-    let clips = clip_array.map(|a| a.len() as i64).unwrap_or(0);
-    let duration = clip_array.into_iter().flatten().filter_map(|clip| {
-        let start = clip.get("startTime")?.as_f64()?;
-        let len = clip.get("duration")?.as_f64()?;
-        Some(start + len)
-    }).fold(0.0_f64, f64::max);
+    let clip_list = project.get("clips").and_then(|v| v.as_array());
+    let clips = clip_list.map(|a| a.len() as i64).unwrap_or(0);
+    let duration = clip_list
+        .map(|items| items.iter().filter_map(|clip| {
+            let start = clip.get("startTime")?.as_f64()?;
+            let length = clip.get("duration")?.as_f64()?;
+            Some((start + length).max(0.0))
+        }).fold(0.0_f64, f64::max))
+        .unwrap_or(0.0);
 
     let data_json = serde_json::to_string(&project).map_err(|e| e.to_string())?;
     sqlite::upsert_project(

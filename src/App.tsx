@@ -41,14 +41,14 @@ import { executeValidatedAiPlan } from './ai/commandExecutor';
 import {
   deleteMediaAsset,
   getSystemCapabilities,
+  isTauriRuntime,
   listMediaAssets,
   listSavedProjects,
   loadProjectById,
+  pickAndImportMediaFiles,
   requestAiCaptions,
   saveProject,
   uploadMediaFile,
-  importNativeMediaFiles,
-  isTauriRuntime,
   type SystemCapabilities,
 } from './services/platformBridge';
 import type { AiActionPlan, GeminiModelId } from './types/ai';
@@ -83,7 +83,6 @@ export default function App() {
   const [isUploading, setIsUploading] = useState(false);
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
-  const [hasLoadedProject, setHasLoadedProject] = useState(false);
   const [lastSavedText, setLastSavedText] = useState<string | null>(null);
 
   const [isGeneratingCaptions, setIsGeneratingCaptions] = useState(false);
@@ -135,10 +134,8 @@ export default function App() {
         } else {
           resetHistory({ ...createEmptyProject('ORBCut Launch Cut'), assets: mediaList });
         }
-        setHasLoadedProject(true);
       } catch {
-        // Initial offline fallback stays usable; autosave starts once boot has settled.
-        setHasLoadedProject(true);
+        // Initial offline fallback stays usable
       }
     })();
     return () => {
@@ -155,15 +152,6 @@ export default function App() {
       setIsSaving(false);
     }
   }, [project]);
-
-  // Debounced autosave keeps the last edit safe without writing on every slider tick.
-  useEffect(() => {
-    if (!hasLoadedProject) return;
-    const timer = window.setTimeout(() => {
-      void handleSaveProject().catch(() => undefined);
-    }, 1800);
-    return () => window.clearTimeout(timer);
-  }, [project, hasLoadedProject, handleSaveProject]);
 
   const handleSplitAtPlayhead = useCallback(() => {
     const target =
@@ -227,18 +215,29 @@ export default function App() {
     setUploadError(null);
     try {
       const imported: MediaAsset[] = [];
-      if (isTauriRuntime()) {
-        imported.push(...await importNativeMediaFiles());
-      } else {
-        for (const file of Array.from(files)) {
-          const asset = await uploadMediaFile(file);
-          imported.push(asset);
-        }
+      for (const file of Array.from(files)) {
+        const asset = await uploadMediaFile(file);
+        imported.push(asset);
       }
       commit((prev) => ({
         ...prev,
         assets: [...imported, ...prev.assets],
       }));
+    } catch (err) {
+      setUploadError(err instanceof Error ? err.message : 'Media import failed');
+    } finally {
+      setIsUploading(false);
+    }
+  };
+
+  const handlePickMediaFiles = async () => {
+    setIsUploading(true);
+    setUploadError(null);
+    try {
+      const imported = await pickAndImportMediaFiles();
+      if (imported.length > 0) {
+        commit((prev) => ({ ...prev, assets: [...imported, ...prev.assets] }));
+      }
     } catch (err) {
       setUploadError(err instanceof Error ? err.message : 'Media import failed');
     } finally {
@@ -380,6 +379,7 @@ export default function App() {
               <MediaPanel
                 assets={project.assets}
                 onImportFiles={handleImportFiles}
+                onPickFiles={isTauriRuntime() ? handlePickMediaFiles : undefined}
                 onAddAssetToTimeline={handleAddAssetToTimeline}
                 onDeleteAsset={async (assetId) => {
                   await deleteMediaAsset(assetId);
@@ -398,6 +398,7 @@ export default function App() {
                 assets={project.assets}
                 onAddAssetToTimeline={handleAddAssetToTimeline}
                 onImportFiles={handleImportFiles}
+                onPickFiles={isTauriRuntime() ? handlePickMediaFiles : undefined}
               />
             )}
             {activeTab === 'text' && <TextPanel onAddTextClip={handleAddTextClip} />}

@@ -7,12 +7,14 @@ interface AudioPanelProps {
   assets: MediaAsset[];
   onAddAssetToTimeline: (asset: MediaAsset) => void;
   onImportFiles: (files: FileList) => Promise<void>;
+  onPickFiles?: () => Promise<void>;
 }
 
 export const AudioPanel: React.FC<AudioPanelProps> = ({
   assets,
   onAddAssetToTimeline,
   onImportFiles,
+  onPickFiles,
 }) => {
   const inputRef = useRef<HTMLInputElement>(null);
   const audioAssets = assets.filter((a) => a.type === 'audio' || Boolean(a.audioCodec));
@@ -36,7 +38,7 @@ export const AudioPanel: React.FC<AudioPanelProps> = ({
         />
         <button
           type="button"
-          onClick={() => inputRef.current?.click()}
+          onClick={() => { if (onPickFiles) void onPickFiles(); else inputRef.current?.click(); }}
           className="flex items-center gap-1 px-2 py-1 rounded bg-white/8 hover:bg-white/15 text-[11px] font-medium text-slate-200 transition-colors whitespace-nowrap"
         >
           <Upload className="w-3 h-3" />

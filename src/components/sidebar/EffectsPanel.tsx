@@ -1,7 +1,7 @@
 import React from 'react';
 import { RotateCcw } from 'lucide-react';
 import type { ClipEffects, TimelineClip } from '../../types/project';
-import { createDefaultEffects } from '../../engine/timelineEngine';
+import { createDefaultEffects, FILTER_PRESET_VALUES } from '../../engine/timelineEngine';
 
 interface EffectsPanelProps {
   selectedClip: TimelineClip | null;
@@ -49,6 +49,51 @@ export const EffectsPanel: React.FC<EffectsPanelProps> = ({
       </div>
 
       <div className="flex-1 overflow-y-auto p-3 space-y-4">
+        <div className="space-y-1.5">
+          <label htmlFor="eff-preset" className="text-xs text-slate-300">Color Look</label>
+          <select
+            id="eff-preset"
+            value={eff.filterPreset}
+            onChange={(e) => { const preset = e.target.value as ClipEffects['filterPreset']; update({ ...FILTER_PRESET_VALUES[preset], filterPreset: preset }); }}
+            className="w-full rounded bg-[#0B0D11] border border-white/10 px-2 py-1.5 text-xs text-slate-100"
+          >
+            <option value="none">Original</option>
+            <option value="cinematic-teal">Cinematic Teal</option>
+            <option value="monochrome-noir">Monochrome Noir</option>
+            <option value="warm-analog">Warm Analog</option>
+            <option value="crisp-daylight">Crisp Daylight</option>
+            <option value="vivid-studio">Vivid Studio</option>
+            <option value="vintage-film">Vintage Film</option>
+            <option value="soft-pastel">Soft Pastel</option>
+            <option value="high-contrast">High Contrast</option>
+            <option value="cool-night">Cool Night</option>
+            <option value="sunset-glow">Sunset Glow</option>
+          </select>
+        </div>
+
+        {([
+          { key: 'brightness', label: 'Brightness', min: -0.5, max: 0.5, step: 0.01, value: eff.brightness, suffix: '' },
+          { key: 'contrast', label: 'Contrast', min: 0.5, max: 2, step: 0.05, value: eff.contrast, suffix: 'x' },
+          { key: 'saturation', label: 'Saturation', min: 0, max: 2, step: 0.05, value: eff.saturation, suffix: 'x' },
+        ] as const).map((control) => (
+          <div key={control.key} className="space-y-1.5">
+            <div className="flex justify-between text-xs">
+              <label htmlFor={`eff-${control.key}`} className="text-slate-300">{control.label}</label>
+              <span className="font-mono-tabular text-slate-400">{control.value.toFixed(2)}{control.suffix}</span>
+            </div>
+            <input
+              id={`eff-${control.key}`}
+              type="range"
+              min={control.min}
+              max={control.max}
+              step={control.step}
+              value={control.value}
+              onChange={(e) => update({ [control.key]: Number(e.target.value) } as Partial<ClipEffects>)}
+              className="w-full studio-slider"
+            />
+          </div>
+        ))}
+
         <div className="space-y-1.5">
           <div className="flex justify-between text-xs">
             <label htmlFor="eff-blur" className="text-slate-300">Gaussian Blur</label>

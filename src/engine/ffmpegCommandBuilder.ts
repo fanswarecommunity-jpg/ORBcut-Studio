@@ -22,29 +22,39 @@ function escapeDrawtext(text: string): string {
     .replace(/\n/g, ' ');
 }
 
+function buildAtempoFilters(speed: number): string[] {
+  let remaining = Math.max(0.25, Math.min(4, speed));
+  const filters: string[] = [];
+  while (remaining > 2.0) { filters.push('atempo=2.0'); remaining /= 2.0; }
+  while (remaining < 0.5) { filters.push('atempo=0.5'); remaining /= 0.5; }
+  filters.push(`atempo=${remaining.toFixed(4)}`);
+  return filters;
+}
+
 function buildClipFilterChain(clip: TimelineClip, width: number, height: number, fps: number): string {
   const parts: string[] = [];
 
-  // Trim & speed
+  // Trim & speed (FFmpeg's setpts/atempo ranges are kept within safe editor limits).
+  const clipSpeed = Math.max(0.25, Math.min(4, Number.isFinite(clip.speed) ? clip.speed : 1));
   if (clip.type === 'image') {
     parts.push(`fps=${fps}`);
   } else {
     const start = Math.max(0, clip.sourceStart).toFixed(3);
-    const end = Math.max(clip.sourceStart + 0.05, clip.sourceStart + clip.duration * clip.speed).toFixed(3);
+    const end = Math.max(clip.sourceStart + 0.05, clip.sourceStart + clip.duration * clipSpeed).toFixed(3);
     parts.push(`trim=start=${start}:end=${end}`, 'setpts=PTS-STARTPTS');
-    if (Math.abs(clip.speed - 1) > 0.01) {
-      parts.push(`setpts=${(1 / clip.speed).toFixed(3)}*PTS`);
+    if (Math.abs(clipSpeed - 1) > 0.01) {
+      parts.push(`setpts=${(1 / clipSpeed).toFixed(3)}*PTS`);
     }
     parts.push(`fps=${fps}`);
   }
 
-  // Scale to canvas while preserving the source aspect ratio.
+  // Scale to canvas fit with padding
   const targetW = Math.max(16, Math.round((width * clip.transform.scale) / 2) * 2);
   const targetH = Math.max(16, Math.round((height * clip.transform.scale) / 2) * 2);
-  parts.push(
-    `scale=${targetW}:${targetH}:force_original_aspect_ratio=decrease`,
-    'setsar=1'
-  );
+  parts.push(`scale=${targetW}:${targetH}:force_original_aspect_ratio=decrease`, 'format=rgba');
+  if (Math.abs(clip.transform.rotation) > 0.01) {
+    parts.push(`rotate=${(clip.transform.rotation * Math.PI / 180).toFixed(5)}:ow=rotw(iw):oh=roth(ih):c=black@0`);
+  }
 
   // Color & effects
   const b = clip.effects.brightness;
@@ -63,25 +73,18 @@ function buildClipFilterChain(clip: TimelineClip, width: number, height: number,
     parts.push(`vignette=PI/${(4 - clip.effects.vignette * 2).toFixed(2)}`);
   }
 
-  // Alpha-based fades composite cleanly over lower tracks instead of fading to black.
-  parts.push('format=rgba');
-  if (clip.transitionIn.type !== 'none' && clip.transitionIn.duration > 0) {
+  // Transitions (fade in / out)
+  if (['fade', 'dissolve', 'wipe'].includes(clip.transitionIn.type) && clip.transitionIn.duration > 0) {
     parts.push(`fade=t=in:st=0:d=${Math.min(clip.duration / 2, clip.transitionIn.duration).toFixed(2)}:alpha=1`);
   }
-  if (clip.transitionOut.type !== 'none' && clip.transitionOut.duration > 0) {
+  if (['fade', 'dissolve', 'wipe'].includes(clip.transitionOut.type) && clip.transitionOut.duration > 0) {
     const d = Math.min(clip.duration / 2, clip.transitionOut.duration);
     const st = Math.max(0, clip.duration - d);
     parts.push(`fade=t=out:st=${st.toFixed(2)}:d=${d.toFixed(2)}:alpha=1`);
   }
 
-  if (Math.abs(clip.transform.rotation) > 0.01) {
-    parts.push(`rotate=${(clip.transform.rotation * Math.PI / 180).toFixed(5)}:ow=rotw(iw):oh=roth(ih):c=black@0`);
-  }
-
   // Opacity / alpha
-  if (clip.transform.opacity < 0.99) {
-    parts.push(`format=rgba,colorchannelmixer=aa=${Math.max(0, Math.min(1, clip.transform.opacity)).toFixed(2)}`);
-  }
+  parts.push(`format=rgba,colorchannelmixer=aa=${Math.max(0.05, Math.min(1, clip.transform.opacity)).toFixed(2)}`);
 
   return parts.join(',');
 }
@@ -116,7 +119,10 @@ export function buildExportArgs(
     .sort((a, b) => a.startTime - b.startTime);
 
   const stickerClips = project.clips
-    .filter((c) => trackMap.get(c.trackId)?.visible && c.type === 'sticker' && c.sticker)
+    .filter((c) => {
+      const track = trackMap.get(c.trackId);
+      return track && track.visible && c.type === 'sticker' && c.sticker;
+    })
     .sort((a, b) => a.startTime - b.startTime);
 
   const audioClips = project.clips
@@ -134,8 +140,7 @@ export function buildExportArgs(
 
   const totalDuration = Math.max(
     1,
-    project.clips.reduce((max, c) => Math.max(max, c.startTime + c.duration), 0),
-    project.captions.reduce((max, cue) => Math.max(max, cue.endTime), 0)
+    project.clips.reduce((max, c) => Math.max(max, c.startTime + c.duration), 0)
   );
 
   const args: string[] = ['-y'];
@@ -183,12 +188,21 @@ export function buildExportArgs(
     filterSteps.push(
       `${prepLabel}setpts=PTS+${clip.startTime.toFixed(3)}/TB${shiftedLabel}`
     );
-    const slideIn = clip.transitionIn.type === 'slide-left' && clip.transitionIn.duration > 0
-      ? `if(lt(t\,${(clip.startTime + clip.transitionIn.duration).toFixed(3)})\,W-w-(t-${clip.startTime.toFixed(3)})*W/${clip.transitionIn.duration.toFixed(3)}\,0)` : '0';
-    const slideOut = clip.transitionOut.type === 'slide-left' && clip.transitionOut.duration > 0
-      ? `if(gt(t\,${(clip.startTime + clip.duration - clip.transitionOut.duration).toFixed(3)})\,(t-${(clip.startTime + clip.duration - clip.transitionOut.duration).toFixed(3)})*W/${clip.transitionOut.duration.toFixed(3)}\,0)` : '0';
+    const start = clip.startTime;
+    const end = clip.startTime + clip.duration;
+    const baseX = `(W-w)/2+(${Math.round(clip.transform.x)})`;
+    const baseY = `(H-h)/2+(${Math.round(clip.transform.y)})`;
+    let xExpr = baseX;
+    if (clip.transitionIn.type === 'slide-left' && clip.transitionIn.duration > 0) {
+      const d = Math.min(clip.transitionIn.duration, clip.duration / 2);
+      xExpr = `if(lt(t,${(start + d).toFixed(3)}),(W-w)/2+(1-(t-${start.toFixed(3)})/${d.toFixed(3)})*W+(${Math.round(clip.transform.x)}),${baseX})`;
+    }
+    if (clip.transitionOut.type === 'slide-left' && clip.transitionOut.duration > 0) {
+      const d = Math.min(clip.transitionOut.duration, clip.duration / 2);
+      xExpr = `if(gt(t,${(end - d).toFixed(3)}),(W-w)/2-((t-${(end-d).toFixed(3)})/${d.toFixed(3)})*W+(${Math.round(clip.transform.x)}),${xExpr})`;
+    }
     filterSteps.push(
-      `${currentVideoLabel}${shiftedLabel}overlay=x='(W-w)/2+${Math.round(clip.transform.x * (config.width / 1280))}+${slideIn}-${slideOut}':y='(H-h)/2+${Math.round(clip.transform.y * (config.height / 720))}':enable='between(t,${clip.startTime.toFixed(3)},${(clip.startTime + clip.duration).toFixed(3)})':eof_action=pass${outLabel}`
+      `${currentVideoLabel}${shiftedLabel}overlay=x='${xExpr}':y='${baseY}':enable='between(t,${start.toFixed(3)},${end.toFixed(3)})':eof_action=pass${outLabel}`
     );
     currentVideoLabel = outLabel;
   });
@@ -200,44 +214,29 @@ export function buildExportArgs(
     const safeText = escapeDrawtext(clip.text.content);
     const fontSize = Math.max(14, Math.round(clip.text.fontSize * (config.height / 720)));
     const yExpr = `(h-text_h)/2+(${Math.round(clip.transform.y * (config.height / 720))})`;
-    const offsetX = Math.round(clip.transform.x * (config.width / 1280));
-    const xExpr = clip.text.align === 'left' ? `40+(${offsetX})` : clip.text.align === 'right' ? `w-text_w-40+(${offsetX})` : `(w-text_w)/2+(${offsetX})`;
-    const textColor = /^#[0-9a-fA-F]{6}$/.test(clip.text.color) ? `0x${clip.text.color.slice(1)}` : clip.text.color;
-    const bgColor = /^#[0-9a-fA-F]{6}$/.test(clip.text.backgroundColor) ? `0x${clip.text.backgroundColor.slice(1)}@0.75` : 'black@0.75';
-    const boxPart = clip.text.showBackground ? `:box=1:boxcolor=${bgColor}:boxborderw=10` : '';
+    const xExpr = `(w-text_w)/2+(${Math.round(clip.transform.x * (config.width / 1280))})`;
+    const alignX = clip.text.align === 'left' ? `(${xExpr.replace('(w-text_w)/2', '0')})`
+      : clip.text.align === 'right' ? `(w-text_w+${Math.round(clip.transform.x)})` : xExpr;
+    const boxPart = clip.text.showBackground
+      ? `:box=1:boxcolor=${clip.text.backgroundColor || 'black'}@0.85:boxborderw=10`
+      : '';
     filterSteps.push(
-      `${currentVideoLabel}drawtext=text='${safeText}':fontsize=${fontSize}:fontcolor=${textColor}:x=${xExpr}:y=${yExpr}:borderw=${clip.text.fontWeight >= 700 ? 1 : 0}${boxPart}:enable='between(t,${clip.startTime.toFixed(3)},${(clip.startTime + clip.duration).toFixed(3)})'${outLabel}`
+      `${currentVideoLabel}drawtext=text='${safeText}':fontsize=${fontSize}:fontcolor=${clip.text.color}:x=${alignX}:y=${yExpr}${boxPart}:enable='between(t,${clip.startTime.toFixed(3)},${(clip.startTime + clip.duration).toFixed(3)})'${outLabel}`
     );
     currentVideoLabel = outLabel;
   });
 
-  // Burn subtitle cues into the final video (useful for social exports).
-  project.captions.forEach((cue, idx) => {
-    const outLabel = `[vcap${idx}]`;
-    const caption = escapeDrawtext(cue.text);
-    filterSteps.push(`${currentVideoLabel}drawtext=text='${caption}':fontsize=${Math.max(18, Math.round(config.height / 34))}:fontcolor=white:borderw=2:bordercolor=black@0.9:box=1:boxcolor=black@0.45:boxborderw=8:x=(w-text_w)/2:y=h-text_h-48:enable='between(t,${cue.startTime.toFixed(3)},${cue.endTime.toFixed(3)})'${outLabel}`);
-    currentVideoLabel = outLabel;
-  });
-
-  // Render native vector-style sticker overlays directly in FFmpeg.
+  // Render sticker overlays as timed vector-like shapes and optional labels.
   stickerClips.forEach((clip, idx) => {
+    if (!clip.sticker) return;
     const outLabel = `[vstk${idx}]`;
-    const color = /^#[0-9a-fA-F]{6}$/.test(clip.sticker?.color || '') ? `0x${clip.sticker!.color.slice(1)}` : 'white';
-    const colorBox = /^#[0-9a-fA-F]{6}$/.test(clip.sticker?.color || '') ? `${clip.sticker!.color}@0.9` : 'white@0.9';
-    const x = `(w-text_w)/2+(${Math.round(clip.transform.x * config.width / 1280)})`;
-    const y = `(h-text_h)/2+(${Math.round(clip.transform.y * config.height / 720)})`;
-    const shape = clip.sticker?.shape || 'badge';
-    const glyph = shape === 'arrow' ? '➜ ' : shape === 'orb' ? '● ' : shape === 'starburst' ? '✦ ' : '';
-    const label = escapeDrawtext(`${glyph}${clip.sticker?.label || ''}`);
-    const enable = `between(t,${clip.startTime.toFixed(3)},${(clip.startTime + clip.duration).toFixed(3)})`;
-    if (shape === 'frame') {
-      const frameLabel = `[vstkframe${idx}]`;
-      filterSteps.push(`${currentVideoLabel}drawbox=x=iw*0.12:y=ih*0.12:w=iw*0.76:h=ih*0.76:color=${colorBox}:t=8:enable='${enable}'${frameLabel}`);
-      filterSteps.push(`${frameLabel}drawtext=text='${label}':fontsize=${Math.max(18, Math.round(clip.transform.scale * 34))}:fontcolor=${color}:borderw=3:bordercolor=black@0.55:x=${x}:y=${y}:enable='${enable}'${outLabel}`);
-    } else {
-      const badge = shape === 'badge' ? `:box=1:boxcolor=${colorBox}:boxborderw=12` : '';
-      filterSteps.push(`${currentVideoLabel}drawtext=text='${label}':fontsize=${Math.max(18, Math.round(clip.transform.scale * 38))}:fontcolor=${color}:borderw=3:bordercolor=black@0.55:x=${x}:y=${y}${badge}:enable='${enable}'${outLabel}`);
-    }
+    const size = Math.max(24, Math.round(112 * clip.transform.scale));
+    const x = `(iw-${size})/2+${Math.round(clip.transform.x)}`;
+    const y = `(ih-${size})/2+${Math.round(clip.transform.y)}`;
+    const color = clip.sticker.color || '#22d3ee';
+    const box = `${currentVideoLabel}drawbox=x=${x}:y=${y}:w=${size}:h=${size}:color=${color}@${Math.max(0.1, Math.min(1, clip.transform.opacity)).toFixed(2)}:t=fill:enable='between(t,${clip.startTime.toFixed(3)},${(clip.startTime + clip.duration).toFixed(3)})'`;
+    const label = clip.sticker.label ? `,drawtext=text='${escapeDrawtext(clip.sticker.label)}':fontsize=${Math.max(12, Math.round(20 * clip.transform.scale))}:fontcolor=white:x=(main_w-text_w)/2+${Math.round(clip.transform.x)}:y=(main_h-text_h)/2+${Math.round(clip.transform.y)}:enable='between(t,${clip.startTime.toFixed(3)},${(clip.startTime + clip.duration).toFixed(3)})'` : '';
+    filterSteps.push(`${box}${label}${outLabel}`);
     currentVideoLabel = outLabel;
   });
 
@@ -249,21 +248,17 @@ export function buildExportArgs(
       const inputIdx = clipInputMap.get(clip.id)!;
       const aLabel = `[aud${idx}]`;
       const delayMs = Math.round(clip.startTime * 1000);
+      const clipSpeed = Math.max(0.25, Math.min(4, Number.isFinite(clip.speed) ? clip.speed : 1));
       const trimStart = Math.max(0, clip.sourceStart).toFixed(3);
-      const trimEnd = Math.max(clip.sourceStart + 0.05, clip.sourceStart + clip.duration * clip.speed).toFixed(3);
+      const trimEnd = Math.max(clip.sourceStart + 0.05, clip.sourceStart + clip.duration * clipSpeed).toFixed(3);
       const vol = Math.max(0, Math.min(2, clip.audio.volume)).toFixed(2);
       const aFilters = [
         `atrim=start=${trimStart}:end=${trimEnd}`,
         'asetpts=PTS-STARTPTS',
+        ...buildAtempoFilters(clipSpeed),
         `volume=${vol}`,
         `adelay=${delayMs}|${delayMs}`,
       ];
-      if (Math.abs(clip.speed - 1) > 0.01) {
-        let remaining = Math.max(0.25, Math.min(4, clip.speed));
-        while (remaining < 0.5) { aFilters.push('atempo=0.5'); remaining /= 0.5; }
-        while (remaining > 2) { aFilters.push('atempo=2'); remaining /= 2; }
-        aFilters.push(`atempo=${remaining.toFixed(3)}`);
-      }
       if (clip.audio.fadeIn > 0) {
         aFilters.push(`afade=t=in:st=0:d=${clip.audio.fadeIn.toFixed(2)}`);
       }
