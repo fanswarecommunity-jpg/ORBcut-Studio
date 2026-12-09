@@ -14,6 +14,7 @@ jobs:
   prepare-release:
     name: Create version tag and draft release
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     outputs:
       tag_name: ${{ steps.version.outputs.tag_name }}
       release_id: ${{ steps.create_release.outputs.id }}
@@ -33,7 +34,7 @@ jobs:
           CARGO_VERSION="$(sed -n '/^\[package\]/,/^\[/s/^version = "\([^"]*\)".*/\1/p' src-tauri/Cargo.toml | head -n 1)"
 
           if [[ -z "$PACKAGE_VERSION" || "$PACKAGE_VERSION" != "$TAURI_VERSION" || "$PACKAGE_VERSION" != "$CARGO_VERSION" ]]; then
-            echo "::error::Version mismatch. package.json=$PACKAGE_VERSION, tauri.conf.json=$TAURI_VERSION, Cargo.toml=$CARGO_VERSION. Set all three to the same version before releasing."
+            echo "::error::Version mismatch. package.json=$PACKAGE_VERSION, tauri.conf.json=$TAURI_VERSION, Cargo.toml=$CARGO_VERSION."
             exit 1
           fi
 
@@ -75,6 +76,7 @@ jobs:
     name: Build Windows x64 installers
     needs: prepare-release
     runs-on: windows-latest
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
         with:
@@ -101,6 +103,7 @@ jobs:
     name: Build Linux x64 installers
     needs: prepare-release
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
         with:
@@ -135,6 +138,7 @@ jobs:
     needs: prepare-release
     strategy:
       fail-fast: false
+      max-parallel: 2
       matrix:
         include:
           - target: aarch64-apple-darwin
@@ -142,6 +146,7 @@ jobs:
           - target: x86_64-apple-darwin
             runner: macos-26-intel
     runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
         with:
@@ -165,11 +170,31 @@ jobs:
           args: --target ${{ matrix.target }} --bundles dmg
 
   publish-release:
-    name: Verify installers and publish release
+    name: Verify installers, generate checksums and publish
     needs: [prepare-release, build-windows, build-linux, build-macos]
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
-      - name: Verify all expected installer formats are attached
+      - name: Download release assets and generate SHA-256 checksums
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.prepare-release.outputs.tag_name }}
+          REPOSITORY: ${{ github.repository }}
+          ASSET_DIR: ${{ runner.temp }}/orbcut-release-assets
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$ASSET_DIR"
+          gh release download "$TAG" --repo "$REPOSITORY" --dir "$ASSET_DIR"
+          test -n "$(find "$ASSET_DIR" -maxdepth 1 -type f -print -quit)"
+          (
+            cd "$ASSET_DIR"
+            sha256sum * > SHA256SUMS.txt
+          )
+          gh release upload "$TAG" "$ASSET_DIR/SHA256SUMS.txt" \
+            --repo "$REPOSITORY" --clobber
+
+      - name: Verify all expected installer formats and both macOS architectures
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ needs.prepare-release.outputs.tag_name }}
@@ -180,13 +205,24 @@ jobs:
           ASSETS="$(gh release view "$TAG" --repo "$REPOSITORY" --json assets --jq '.assets[].name')"
           echo "Release assets:"
           printf '%s\n' "$ASSETS"
-          test -n "$ASSETS" || { echo "::error::The release has no uploaded assets."; exit 1; }
-          for extension in msi exe AppImage deb dmg; do
+
+          for extension in msi exe AppImage deb; do
             if ! printf '%s\n' "$ASSETS" | grep -Eiq "\\.${extension}$"; then
               echo "::error::Missing expected installer format: .$extension"
               exit 1
             fi
           done
+
+          DMG_COUNT="$(printf '%s\n' "$ASSETS" | grep -Eic '\.dmg$' || true)"
+          if [[ "$DMG_COUNT" -lt 2 ]]; then
+            echo "::error::Expected two macOS DMG installers (Apple Silicon and Intel), found $DMG_COUNT."
+            exit 1
+          fi
+
+          if ! printf '%s\n' "$ASSETS" | grep -Eiq 'SHA256SUMS\.txt$'; then
+            echo "::error::SHA256SUMS.txt was not uploaded."
+            exit 1
+          fi
 
       - name: Publish completed GitHub Release
         env:
