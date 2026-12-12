@@ -19,6 +19,11 @@ export interface SystemCapabilities {
   geminiConfigured: boolean;
 }
 
+export interface MediaImportResult {
+  assets: MediaAsset[];
+  errors: string[];
+}
+
 declare global {
   interface Window {
     __TAURI_INTERNALS__?: {
@@ -63,8 +68,8 @@ export async function listMediaAssets(): Promise<MediaAsset[]> {
   return data.assets;
 }
 
-export async function pickAndImportMediaFiles(): Promise<MediaAsset[]> {
-  if (!isTauriRuntime()) return [];
+export async function pickAndImportMediaFiles(): Promise<MediaImportResult> {
+  if (!isTauriRuntime()) return { assets: [], errors: [] };
   const selected = await openDialog({
     title: 'Import media into ORBCut',
     multiple: true,
@@ -74,14 +79,21 @@ export async function pickAndImportMediaFiles(): Promise<MediaAsset[]> {
       'png','jpg','jpeg','webp','gif','bmp','tiff'
     ] }],
   });
-  if (!selected) return [];
+  if (!selected) return { assets: [], errors: [] };
   const paths = Array.isArray(selected) ? selected : [selected];
   const imported: MediaAsset[] = [];
+  const errors: string[] = [];
   for (const filePath of paths) {
-    const asset = await tauriInvoke<MediaAsset>('import_media_from_path', { filePath });
-    imported.push({ ...asset, streamUrl: convertFileSrc(asset.filePath) });
+    try {
+      const asset = await tauriInvoke<MediaAsset>('import_media_from_path', { filePath });
+      imported.push({ ...asset, streamUrl: convertFileSrc(asset.filePath) });
+    } catch (error) {
+      const fileName = filePath.split(/[\\/]/).pop() || filePath;
+      const message = error instanceof Error ? error.message : String(error);
+      errors.push(`${fileName}: ${message}`);
+    }
   }
-  return imported;
+  return { assets: imported, errors };
 }
 
 export async function uploadMediaFile(file: File): Promise<MediaAsset> {

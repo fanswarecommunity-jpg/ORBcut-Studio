@@ -18,6 +18,7 @@ interface TopBarProps {
   onSave: () => void;
   isSaving: boolean;
   lastSavedText: string | null;
+  saveError: string | null;
   onOpenProjects: () => void;
   onOpenSettings: () => void;
   onOpenExport: () => void;
@@ -33,6 +34,7 @@ export const TopBar: React.FC<TopBarProps> = ({
   onSave,
   isSaving,
   lastSavedText,
+  saveError,
   onOpenProjects,
   onOpenSettings,
   onOpenExport,
@@ -105,11 +107,15 @@ export const TopBar: React.FC<TopBarProps> = ({
           </button>
         )}
 
-        {lastSavedText && (
+        {saveError ? (
+          <span role="status" className="hidden lg:inline text-[11px] text-rose-400 whitespace-nowrap shrink-0" title={saveError}>
+            Save failed
+          </span>
+        ) : lastSavedText ? (
           <span className="hidden lg:inline text-[11px] text-slate-400 whitespace-nowrap shrink-0">
             {lastSavedText}
           </span>
-        )}
+        ) : null}
       </div>
 
       {/* Zone 2: Edit & File Controls */}

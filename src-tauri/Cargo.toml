@@ -1,6 +1,6 @@
 [package]
 name = "orbcut-studio"
-version = "1.0.0"
+version = "1.0.1"
 description = "ORBCut Studio — Cross-Platform AI Video Editor"
 authors = ["ORBCut Studio Contributors"]
 license = "Apache-2.0"

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { MotionConfig } from 'motion/react';
 import { TopBar } from './components/layout/TopBar';
 import { LeftSidebarRail, type SidebarTabId } from './components/sidebar/LeftSidebarRail';
@@ -60,6 +60,7 @@ import type {
   ClipTransition,
   FilterPresetId,
   MediaAsset,
+  OrbcutProject,
   TimelineClip,
   TrackType,
 } from './types/project';
@@ -84,6 +85,9 @@ export default function App() {
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
   const [lastSavedText, setLastSavedText] = useState<string | null>(null);
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const [projectReady, setProjectReady] = useState(false);
+  const saveQueueRef = useRef<Promise<void>>(Promise.resolve());
 
   const [isGeneratingCaptions, setIsGeneratingCaptions] = useState(false);
   const [captionAiError, setCaptionAiError] = useState<string | null>(null);
@@ -136,6 +140,8 @@ export default function App() {
         }
       } catch {
         // Initial offline fallback stays usable
+      } finally {
+        if (mounted) setProjectReady(true);
       }
     })();
     return () => {
@@ -143,15 +149,38 @@ export default function App() {
     };
   }, [resetHistory]);
 
+  const enqueueProjectSave = useCallback((snapshot: OrbcutProject) => {
+    const queuedSave = saveQueueRef.current.catch(() => undefined).then(() => saveProject(snapshot));
+    saveQueueRef.current = queuedSave.then(() => undefined, () => undefined);
+    return queuedSave;
+  }, []);
+
   const handleSaveProject = useCallback(async () => {
     setIsSaving(true);
+    setSaveError(null);
     try {
-      await saveProject(project);
+      await enqueueProjectSave(project);
       setLastSavedText(`Saved ${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`);
+    } catch (err) {
+      setSaveError(err instanceof Error ? err.message : 'Project save failed');
     } finally {
       setIsSaving(false);
     }
-  }, [project]);
+  }, [project, enqueueProjectSave]);
+
+  // Debounce persistence so edits survive closing the app without writing every keystroke.
+  useEffect(() => {
+    if (!projectReady) return;
+    const timer = window.setTimeout(() => {
+      void enqueueProjectSave(project).then(() => {
+        setSaveError(null);
+        setLastSavedText(`Auto-saved ${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`);
+      }).catch((err: unknown) => {
+        setSaveError(err instanceof Error ? err.message : 'Automatic project save failed');
+      });
+    }, 900);
+    return () => window.clearTimeout(timer);
+  }, [project, projectReady, enqueueProjectSave]);
 
   const handleSplitAtPlayhead = useCallback(() => {
     const target =
@@ -215,14 +244,32 @@ export default function App() {
     setUploadError(null);
     try {
       const imported: MediaAsset[] = [];
+      const errors: string[] = [];
       for (const file of Array.from(files)) {
-        const asset = await uploadMediaFile(file);
-        imported.push(asset);
+        try {
+          const asset = await uploadMediaFile(file);
+          imported.push(asset);
+        } catch (err) {
+          const message = err instanceof Error ? err.message : 'Media import failed';
+          errors.push(`${file.name}: ${message}`);
+        }
       }
-      commit((prev) => ({
-        ...prev,
-        assets: [...imported, ...prev.assets],
-      }));
+      if (imported.length > 0) {
+        commit((prev) => {
+          const existingIds = new Set(prev.assets.map((asset) => asset.id));
+          return {
+            ...prev,
+            assets: [...imported.filter((asset) => !existingIds.has(asset.id)), ...prev.assets],
+          };
+        });
+      }
+      if (errors.length > 0) {
+        const details = errors.slice(0, 3).join('; ');
+        const more = errors.length > 3 ? `; and ${errors.length - 3} more` : '';
+        setUploadError(
+          `${imported.length} imported; ${errors.length} failed. ${details}${more}`
+        );
+      }
     } catch (err) {
       setUploadError(err instanceof Error ? err.message : 'Media import failed');
     } finally {
@@ -234,9 +281,22 @@ export default function App() {
     setIsUploading(true);
     setUploadError(null);
     try {
-      const imported = await pickAndImportMediaFiles();
+      const { assets: imported, errors } = await pickAndImportMediaFiles();
       if (imported.length > 0) {
-        commit((prev) => ({ ...prev, assets: [...imported, ...prev.assets] }));
+        commit((prev) => {
+          const existingIds = new Set(prev.assets.map((asset) => asset.id));
+          return {
+            ...prev,
+            assets: [...imported.filter((asset) => !existingIds.has(asset.id)), ...prev.assets],
+          };
+        });
+      }
+      if (errors.length > 0) {
+        const details = errors.slice(0, 3).join('; ');
+        const more = errors.length > 3 ? `; and ${errors.length - 3} more` : '';
+        setUploadError(
+          `${imported.length} imported; ${errors.length} failed. ${details}${more}`
+        );
       }
     } catch (err) {
       setUploadError(err instanceof Error ? err.message : 'Media import failed');
@@ -360,6 +420,7 @@ export default function App() {
           onSave={() => void handleSaveProject()}
           isSaving={isSaving}
           lastSavedText={lastSavedText}
+          saveError={saveError}
           onOpenProjects={() => setProjectsOpen(true)}
           onOpenSettings={() => setSettingsOpen(true)}
           onOpenExport={() => setExportOpen(true)}
@@ -399,6 +460,8 @@ export default function App() {
                 onAddAssetToTimeline={handleAddAssetToTimeline}
                 onImportFiles={handleImportFiles}
                 onPickFiles={isTauriRuntime() ? handlePickMediaFiles : undefined}
+                isUploading={isUploading}
+                uploadError={uploadError}
               />
             )}
             {activeTab === 'text' && <TextPanel onAddTextClip={handleAddTextClip} />}

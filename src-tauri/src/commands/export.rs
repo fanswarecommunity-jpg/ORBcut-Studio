@@ -65,6 +65,7 @@ pub async fn start_export_ffmpeg(
     });
     let state_arc = Arc::clone(&state);
     let jid = job_id.clone();
+    let cleanup_output_path = initial.output_path.clone();
     tokio::spawn(async move {
         if let Some(stdout) = child.stdout.take() {
             let mut lines = BufReader::new(stdout).lines();
@@ -86,25 +87,38 @@ pub async fn start_export_ffmpeg(
         }
         let status = child.wait().await;
         let stderr_output = stderr_task.await.unwrap_or_default();
-        let mut guard = state_arc.lock().await;
-        guard.pids.remove(&jid);
-        if let Some(job) = guard.jobs.get_mut(&jid) {
-            if job.state == "cancelled" { return; }
-            match status {
-                Ok(exit) if exit.success() => {
-                    job.state = "completed".into();
-                    job.progress = 100;
-                    job.current_time_sec = job.total_duration_sec;
+        let was_cancelled = {
+            let mut guard = state_arc.lock().await;
+            guard.pids.remove(&jid);
+            if let Some(job) = guard.jobs.get_mut(&jid) {
+                if job.state == "cancelled" {
+                    true
+                } else {
+                    match status {
+                        Ok(exit) if exit.success() => {
+                            job.state = "completed".into();
+                            job.progress = 100;
+                            job.current_time_sec = job.total_duration_sec;
+                        }
+                        Ok(exit) => {
+                            job.state = "failed".into();
+                            job.error = Some(if stderr_output.is_empty() {
+                                format!("FFmpeg exited with status {exit}. Check that the selected media is accessible and the requested codecs are installed.")
+                            } else {
+                                format!("FFmpeg exited with status {exit}: {}", stderr_output.chars().rev().take(2400).collect::<String>().chars().rev().collect::<String>())
+                            });
+                        }
+                        Err(err) => { job.state = "failed".into(); job.error = Some(err.to_string()); }
+                    }
+                    false
                 }
-                Ok(exit) => {
-                    job.state = "failed".into();
-                    job.error = Some(if stderr_output.is_empty() {
-                        format!("FFmpeg exited with status {exit}. Check that the selected media is accessible and the requested codecs are installed.")
-                    } else {
-                        format!("FFmpeg exited with status {exit}: {}", stderr_output.chars().rev().take(2400).collect::<String>().chars().rev().collect::<String>())
-                    });
-                }
-                Err(err) => { job.state = "failed".into(); job.error = Some(err.to_string()); }
+            } else {
+                false
+            }
+        };
+        if was_cancelled {
+            if let Some(path) = cleanup_output_path {
+                let _ = std::fs::remove_file(path);
             }
         }
     });
