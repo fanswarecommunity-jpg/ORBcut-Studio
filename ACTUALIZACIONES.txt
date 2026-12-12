@@ -1,5 +1,12 @@
 ORBCUT STUDIO — ACTUALIZACIÓN DE CÓDIGO
 
+Correcciones de estabilidad para la versión 1.0.1:
+- La versión de npm, Tauri y Cargo queda sincronizada en 1.0.1.
+- Las importaciones por lote conservan los archivos válidos aunque alguno falle e informan cuáles no se pudieron importar.
+- Los renders nativos cancelados eliminan el archivo parcial al terminar FFmpeg.
+- El proyecto se guarda automáticamente después de una pausa breve y muestra un aviso si el guardado falla.
+- El lockfile de Bun vuelve a coincidir con las dependencias declaradas.
+
 Incluye el proyecto completo actualizado.
 
 Cambios principales:

@@ -8,6 +8,8 @@ interface AudioPanelProps {
   onAddAssetToTimeline: (asset: MediaAsset) => void;
   onImportFiles: (files: FileList) => Promise<void>;
   onPickFiles?: () => Promise<void>;
+  isUploading: boolean;
+  uploadError: string | null;
 }
 
 export const AudioPanel: React.FC<AudioPanelProps> = ({
@@ -15,6 +17,8 @@ export const AudioPanel: React.FC<AudioPanelProps> = ({
   onAddAssetToTimeline,
   onImportFiles,
   onPickFiles,
+  isUploading,
+  uploadError,
 }) => {
   const inputRef = useRef<HTMLInputElement>(null);
   const audioAssets = assets.filter((a) => a.type === 'audio' || Boolean(a.audioCodec));
@@ -39,14 +43,20 @@ export const AudioPanel: React.FC<AudioPanelProps> = ({
         <button
           type="button"
           onClick={() => { if (onPickFiles) void onPickFiles(); else inputRef.current?.click(); }}
-          className="flex items-center gap-1 px-2 py-1 rounded bg-white/8 hover:bg-white/15 text-[11px] font-medium text-slate-200 transition-colors whitespace-nowrap"
+          disabled={isUploading}
+          className="flex items-center gap-1 px-2 py-1 rounded bg-white/8 hover:bg-white/15 disabled:opacity-50 text-[11px] font-medium text-slate-200 transition-colors whitespace-nowrap"
         >
           <Upload className="w-3 h-3" />
-          <span>Import Audio</span>
+          <span>{isUploading ? 'Importing audio…' : 'Import Audio'}</span>
         </button>
       </div>
 
       <div className="flex-1 overflow-y-auto p-3 space-y-2.5">
+        {uploadError && (
+          <p className="text-[11px] text-rose-400 bg-rose-500/10 border border-rose-500/20 rounded px-2 py-1.5">
+            {uploadError}
+          </p>
+        )}
         {audioAssets.length === 0 ? (
           <p className="text-xs text-slate-400 text-center py-8">
             Import WAV, MP3, or AAC tracks to layer music and dialogue.
